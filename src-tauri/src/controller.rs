@@ -96,6 +96,7 @@ struct Recording {
     session: JoinHandle<anyhow::Result<Option<String>>>,
     levels: JoinHandle<()>,
     started: Instant,
+    warm_age: Option<Duration>,
 }
 
 struct Ctx {
@@ -246,15 +247,14 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
     let (audio_tx, audio_rx) = unbounded_channel();
     ctx.audio.start(audio_tx);
 
-    let warm = ctx.shared.warm.lock().unwrap().take();
+    let warm = ctx.shared.warm.lock().unwrap().take().filter(|(at, _)| at.elapsed() < WARM_TTL);
+    let warm_age = warm.as_ref().map(|(at, _)| at.elapsed());
     let smart = cfg.smart;
     let conn = async move {
-        if let Some((at, ws)) = warm {
-            if at.elapsed() < WARM_TTL {
-                return Ok(ws);
-            }
+        match warm {
+            Some((_, ws)) => Ok(ws),
+            None => stt::connect(cfg).await,
         }
-        stt::connect(cfg).await
     };
     let (ctrl_tx, ctrl_rx) = unbounded_channel();
     let session = tauri::async_runtime::spawn(stt::run_session(conn, audio_rx, ctrl_rx, smart));
@@ -274,6 +274,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         session,
         levels,
         started: Instant::now(),
+        warm_age,
     })
 }
 
@@ -310,7 +311,10 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
             Ok(Ok(Some(_))) => return ctx.flash("Didn't catch that", 1200),
             Ok(Ok(None)) => return,
-            Ok(Err(e)) => return ctx.flash(friendly(&e), 3000),
+            Ok(Err(e)) => {
+                log_error(&e, spoken, rec.warm_age);
+                return ctx.flash(friendly(&e), 3000);
+            }
             Err(_) => return ctx.flash("Something went wrong", 2000),
         };
         let dict = ctx.shared.dict.current();
@@ -353,6 +357,8 @@ fn friendly(e: &anyhow::Error) -> String {
     let text = e.to_string();
     if text.contains("API key") {
         "Gemini rejected the API key".into()
+    } else if text.contains("closed the connection") {
+        "Gemini dropped the connection. Try again".into()
     } else if text.contains("dns") || text.contains("connect") || text.contains("os error") {
         "Can't reach Gemini. Check your connection".into()
     } else if text.contains("too long") {
@@ -399,6 +405,19 @@ fn log_history(app: &str, spoken: Duration, transcribed_ms: u128, total_ms: u128
         "release_to_text_ms": transcribed_ms,
         "release_to_paste_ms": total_ms,
         "text": text,
+    });
+    let _ = writeln!(file, "{line}");
+}
+
+fn log_error(e: &anyhow::Error, spoken: Duration, warm_age: Option<Duration>) {
+    let path = settings::data_dir().join("errors.jsonl");
+    let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) else { return };
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let line = json!({
+        "ts": ts,
+        "error": format!("{e:#}"),
+        "audio_ms": spoken.as_millis(),
+        "reused_connection_age_ms": warm_age.map(|d| d.as_millis()),
     });
     let _ = writeln!(file, "{line}");
 }
