@@ -130,8 +130,61 @@ fn import_key_from_args() -> Option<i32> {
     Some(code)
 }
 
+/// Panics abort the release build, so record them where they can be found.
+fn install_crash_log() {
+    std::panic::set_hook(Box::new(|info| {
+        let path = settings::data_dir().join("crash.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+            use std::io::Write;
+            let _ = writeln!(file, "{info}\n{}", std::backtrace::Backtrace::force_capture());
+        }
+    }));
+}
+
+/// `dictate --selftest <key-file> <pcm-16k-mono-file>` streams a recording through the
+/// same Gemini path a real dictation uses and prints the transcript and timing.
+fn selftest_from_args() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == "--selftest")?;
+    let (key_path, pcm_path) = (args.get(i + 1)?, args.get(i + 2)?);
+    let key = std::fs::read_to_string(key_path).ok()?.trim().to_string();
+    let bytes = std::fs::read(pcm_path).ok()?;
+    let samples: Vec<i16> = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let dict = dictionary::Store::new(settings::data_dir().join("dictionary.txt"));
+    let cfg = stt::Config { key, smart: true, vocabulary: dict.current().vocabulary() };
+    let runtime = tokio::runtime::Runtime::new().ok()?;
+    let result = runtime.block_on(async move {
+        let (audio_tx, audio_rx) = unbounded_channel();
+        let (ctrl_tx, ctrl_rx) = unbounded_channel();
+        let started = std::time::Instant::now();
+        let session = tokio::spawn(stt::run_session(stt::connect(cfg), audio_rx, ctrl_rx, true));
+        for chunk in samples.chunks(1_600) {
+            let _ = audio_tx.send(chunk.to_vec());
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        drop(audio_tx);
+        let released = std::time::Instant::now();
+        let _ = ctrl_tx.send(stt::Ctrl::Finish);
+        let text = session.await;
+        (text, released.elapsed(), started.elapsed())
+    });
+    let (text, after_release, total) = result;
+    match text {
+        Ok(Ok(Some(text))) => {
+            println!("ok: {} ms after release, {} ms total\n{text}", after_release.as_millis(), total.as_millis());
+            Some(0)
+        }
+        other => {
+            println!("failed: {other:?}");
+            Some(1)
+        }
+    }
+}
+
 pub fn run() {
-    if let Some(code) = import_key_from_args() {
+    install_crash_log();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    if let Some(code) = import_key_from_args().or_else(selftest_from_args) {
         std::process::exit(code);
     }
 

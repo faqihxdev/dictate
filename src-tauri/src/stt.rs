@@ -59,21 +59,29 @@ pub async fn connect(cfg: Config) -> Result<Ws> {
     let (mut ws, _) = connect_async(req).await?;
     ws.send(Message::text(setup(&cfg).to_string())).await?;
     while let Some(msg) = ws.next().await {
-        match msg? {
-            Message::Text(t) => {
-                let v: Value = serde_json::from_str(t.as_str())?;
-                if v.get("setupComplete").is_some() {
-                    return Ok(ws);
-                }
-                if let Some(err) = v.get("error") {
-                    bail!("Gemini setup failed: {err}");
-                }
+        let msg = msg?;
+        if let Message::Close(frame) = msg {
+            bail!(close_reason(frame));
+        }
+        if let Some(v) = json_of(&msg) {
+            if v.get("setupComplete").is_some() {
+                return Ok(ws);
             }
-            Message::Close(frame) => bail!(close_reason(frame)),
-            _ => {}
+            if let Some(err) = v.get("error") {
+                bail!("Gemini setup failed: {err}");
+            }
         }
     }
     bail!("Gemini closed the connection during setup")
+}
+
+/// Gemini Live sends its JSON in binary frames as well as text frames.
+fn json_of(msg: &Message) -> Option<Value> {
+    match msg {
+        Message::Text(t) => serde_json::from_str(t.as_str()).ok(),
+        Message::Binary(b) => serde_json::from_slice(b).ok(),
+        _ => None,
+    }
 }
 
 fn close_reason(frame: Option<tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> String {
@@ -176,8 +184,9 @@ pub async fn run_session(
                 }
             },
             msg = rx.next() => match msg {
-                Some(Ok(Message::Text(t))) => {
-                    let v: Value = serde_json::from_str(t.as_str())?;
+                Some(Ok(Message::Close(frame))) => bail!(close_reason(frame)),
+                Some(Ok(msg)) => {
+                    let Some(v) = json_of(&msg) else { continue };
                     if let Some(err) = v.get("error") {
                         bail!("Gemini error: {err}");
                     }
@@ -195,10 +204,8 @@ pub async fn run_session(
                         break;
                     }
                 }
-                Some(Ok(Message::Close(frame))) => bail!(close_reason(frame)),
                 Some(Err(e)) => return Err(anyhow!(e)),
                 None => bail!("Gemini closed the connection"),
-                _ => {}
             },
             _ = sleep_until(deadline), if finished => bail!("Gemini took too long to answer"),
         }
