@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dictate overlay</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body {
+    display: flex; align-items: flex-end; justify-content: center;
+    font: 500 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color: #e6e6e6; user-select: none; cursor: default;
+  }
+  .pill {
+    display: flex; align-items: center; gap: 8px;
+    height: 32px; padding: 0 12px; margin-bottom: 6px;
+    border-radius: 16px; background: #000; border: 1px solid #2b2b2b;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+    transform-origin: 50% 100%;
+    animation: in 120ms cubic-bezier(.2, .8, .2, 1);
+  }
+  .pill[hidden] { display: none; }
+  @keyframes in { from { opacity: 0; transform: translateY(4px) scale(.96); } }
+
+  .bars { display: flex; align-items: center; gap: 2px; height: 16px; }
+  .bars i {
+    width: 2px; height: 16px; border-radius: 1px; background: #fff;
+    transform: scaleY(.12); transition: transform 70ms linear;
+  }
+  .dots { display: flex; gap: 4px; padding: 0 6px; }
+  .dots i { width: 4px; height: 4px; border-radius: 50%; background: #fff; animation: dot 900ms ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: 150ms; }
+  .dots i:nth-child(3) { animation-delay: 300ms; }
+  @keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+  .timer { color: #8a8a8a; font-variant-numeric: tabular-nums; min-width: 30px; }
+  .msg { white-space: nowrap; }
+  .btn {
+    all: unset; width: 18px; height: 18px; border-radius: 50%;
+    display: grid; place-items: center; background: #1c1c1c; color: #bdbdbd;
+  }
+  .btn:hover { background: #2a2a2a; color: #fff; }
+  .btn:focus-visible { outline: 1px solid #fff; }
+  .btn svg { width: 8px; height: 8px; }
+  .stop { background: #fff; color: #000; }
+  .stop:hover { background: #d9d9d9; color: #000; }
+
+  .bars, .dots, .timer, .msg, .btn { display: none; }
+  [data-state="listening"] .bars,
+  [data-state="handsfree"] .bars,
+  [data-state="handsfree"] .timer,
+  [data-state="handsfree"] .btn { display: flex; }
+  [data-state="handsfree"] .btn { display: grid; }
+  [data-state="finishing"] .dots { display: flex; }
+  [data-state="done"] .msg,
+  [data-state="info"] .msg { display: block; }
+  [data-state="done"] .msg::before { content: "✓  "; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pill, .dots i { animation: none; }
+    .bars i { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <div id="pill" class="pill" data-state="hidden" hidden role="status" aria-live="polite">
+    <button id="cancel" class="btn" aria-label="Cancel dictation" title="Cancel (Esc)">
+      <svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
+    <div id="bars" class="bars" aria-hidden="true"></div>
+    <span id="timer" class="timer">0:00</span>
+    <button id="stop" class="btn stop" aria-label="Stop and paste" title="Stop and paste (Caps Lock)">
+      <svg viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor"/></svg>
+    </button>
+    <span class="dots" aria-label="Transcribing"><i></i><i></i><i></i></span>
+    <span id="msg" class="msg"></span>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

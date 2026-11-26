@@ -1,0 +1,242 @@
+//! Microphone capture on a dedicated thread.
+//!
+//! The stream opens on the first `start` and stays open for a short while after
+//! `stop`, so quick follow-up dictations start instantly and keep a 300 ms
+//! pre-roll. Audio is converted to 16 kHz mono i16, the format Gemini Live expects.
+
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use cpal::{
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+    Sample, SampleFormat,
+};
+use tokio::sync::mpsc::UnboundedSender;
+
+pub const RATE: u32 = 16_000;
+const PREROLL: usize = (RATE as usize * 3) / 10;
+const KEEP_OPEN: Duration = Duration::from_secs(30);
+
+type Sink = Arc<Mutex<Option<UnboundedSender<Vec<i16>>>>>;
+
+enum Cmd {
+    Start(UnboundedSender<Vec<i16>>),
+    Stop,
+}
+
+pub struct Audio {
+    cmd: mpsc::Sender<Cmd>,
+    level: Arc<AtomicU32>,
+}
+
+impl Audio {
+    pub fn spawn(on_error: impl Fn(String) + Send + 'static) -> Self {
+        let (cmd, rx) = mpsc::channel();
+        let level = Arc::new(AtomicU32::new(0));
+        let level_thread = level.clone();
+        thread::Builder::new()
+            .name("audio".into())
+            .spawn(move || run(rx, level_thread, on_error))
+            .expect("spawn audio thread");
+        Audio { cmd, level }
+    }
+
+    pub fn start(&self, tx: UnboundedSender<Vec<i16>>) {
+        let _ = self.cmd.send(Cmd::Start(tx));
+    }
+
+    pub fn stop(&self) {
+        let _ = self.cmd.send(Cmd::Stop);
+    }
+
+    /// RMS of the last ~33 ms of input, 0.0 to 1.0.
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+}
+
+fn run(rx: mpsc::Receiver<Cmd>, level: Arc<AtomicU32>, on_error: impl Fn(String)) {
+    let sink: Sink = Arc::new(Mutex::new(None));
+    let mut stream: Option<(cpal::Stream, Arc<AtomicBool>)> = None;
+    let mut last_stop = Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(Cmd::Start(tx)) => {
+                *sink.lock().unwrap() = Some(tx);
+                let healthy = stream.as_ref().is_some_and(|(_, dead)| !dead.load(Ordering::Relaxed));
+                if !healthy {
+                    stream = None;
+                    match open(sink.clone(), level.clone()) {
+                        Ok(s) => stream = Some(s),
+                        Err(e) => {
+                            *sink.lock().unwrap() = None;
+                            on_error(e.to_string());
+                        }
+                    }
+                }
+            }
+            Ok(Cmd::Stop) => {
+                *sink.lock().unwrap() = None;
+                last_stop = Instant::now();
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let idle = sink.lock().unwrap().is_none();
+                if idle && stream.is_some() && last_stop.elapsed() > KEEP_OPEN {
+                    stream = None;
+                    level.store(0, Ordering::Relaxed);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+fn open(sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or_else(|| anyhow::anyhow!("No microphone found"))?;
+    let config = device.default_input_config()?;
+    let dead = Arc::new(AtomicBool::new(false));
+    let dead_cb = dead.clone();
+    let err = move |_e: cpal::Error| dead_cb.store(true, Ordering::Relaxed);
+    let mut proc = Processor::new(config.sample_rate() as f64, config.channels() as usize, sink, level);
+
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => device.build_input_stream(
+            config.into(),
+            move |d: &[f32], _: &_| proc.push(d.iter().copied()),
+            err,
+            None,
+        )?,
+        SampleFormat::I16 => device.build_input_stream(
+            config.into(),
+            move |d: &[i16], _: &_| proc.push(d.iter().map(|&s| s.to_sample::<f32>())),
+            err,
+            None,
+        )?,
+        SampleFormat::I32 => device.build_input_stream(
+            config.into(),
+            move |d: &[i32], _: &_| proc.push(d.iter().map(|&s| s.to_sample::<f32>())),
+            err,
+            None,
+        )?,
+        SampleFormat::U16 => device.build_input_stream(
+            config.into(),
+            move |d: &[u16], _: &_| proc.push(d.iter().map(|&s| s.to_sample::<f32>())),
+            err,
+            None,
+        )?,
+        other => anyhow::bail!("Unsupported microphone format {other}"),
+    };
+    stream.play()?;
+    Ok((stream, dead))
+}
+
+/// Downmix, low-pass, resample to 16 kHz and hand samples to whoever is listening.
+struct Processor {
+    channels: usize,
+    frame_sum: f32,
+    frame_n: usize,
+    step: f64,
+    pos: f64,
+    last: f32,
+    alpha: f32,
+    lp1: f32,
+    lp2: f32,
+    out: Vec<i16>,
+    preroll: VecDeque<i16>,
+    sink: Sink,
+    level: Arc<AtomicU32>,
+    energy: f64,
+    energy_n: usize,
+}
+
+impl Processor {
+    fn new(rate: f64, channels: usize, sink: Sink, level: Arc<AtomicU32>) -> Self {
+        let cutoff = 7_000.0_f64.min(rate * 0.45);
+        Processor {
+            channels: channels.max(1),
+            frame_sum: 0.0,
+            frame_n: 0,
+            step: rate / RATE as f64,
+            pos: 0.0,
+            last: 0.0,
+            alpha: (1.0 - (-2.0 * std::f64::consts::PI * cutoff / rate).exp()) as f32,
+            lp1: 0.0,
+            lp2: 0.0,
+            out: Vec::with_capacity(2048),
+            preroll: VecDeque::with_capacity(PREROLL),
+            sink,
+            level,
+            energy: 0.0,
+            energy_n: 0,
+        }
+    }
+
+    fn push(&mut self, data: impl Iterator<Item = f32>) {
+        for s in data {
+            self.frame_sum += s;
+            self.frame_n += 1;
+            if self.frame_n == self.channels {
+                let mono = self.frame_sum / self.channels as f32;
+                self.frame_sum = 0.0;
+                self.frame_n = 0;
+                self.resample(mono);
+            }
+        }
+        if self.out.is_empty() {
+            return;
+        }
+
+        for &s in &self.out {
+            let v = s as f64 / 32768.0;
+            self.energy += v * v;
+        }
+        self.energy_n += self.out.len();
+        if self.energy_n >= RATE as usize / 30 {
+            let rms = (self.energy / self.energy_n as f64).sqrt() as f32;
+            self.level.store(rms.to_bits(), Ordering::Relaxed);
+            self.energy = 0.0;
+            self.energy_n = 0;
+        }
+
+        let guard = self.sink.try_lock();
+        match guard.as_ref().ok().and_then(|g| g.as_ref()) {
+            Some(tx) => {
+                if !self.preroll.is_empty() {
+                    let _ = tx.send(self.preroll.drain(..).collect());
+                }
+                let _ = tx.send(std::mem::replace(&mut self.out, Vec::with_capacity(2048)));
+            }
+            None => {
+                self.preroll.extend(self.out.drain(..));
+                let excess = self.preroll.len().saturating_sub(PREROLL);
+                self.preroll.drain(..excess);
+            }
+        }
+    }
+
+    fn resample(&mut self, x: f32) {
+        let y = if self.step > 1.0 {
+            self.lp1 += self.alpha * (x - self.lp1);
+            self.lp2 += self.alpha * (self.lp1 - self.lp2);
+            self.lp2
+        } else {
+            x
+        };
+        while self.pos < 1.0 {
+            let v = self.last + (y - self.last) * self.pos as f32;
+            self.out.push((v.clamp(-1.0, 1.0) * 32767.0) as i16);
+            self.pos += self.step;
+        }
+        self.pos -= 1.0;
+        self.last = y;
+    }
+}

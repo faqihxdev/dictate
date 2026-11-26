@@ -1,0 +1,8 @@
+# Personal voice data and test recordings stay local.
+data/
+spikes/recordings/
+spikes/clips/*.pcm
+
+node_modules/
+src-tauri/target/
+src-tauri/gen/

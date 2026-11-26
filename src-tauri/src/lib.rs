@@ -1,0 +1,215 @@
+mod audio;
+mod controller;
+mod dictionary;
+mod hotkey;
+mod overlay;
+mod paste;
+mod settings;
+mod sounds;
+mod stt;
+
+use std::sync::Arc;
+
+use serde::Serialize;
+use settings::Settings;
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    window::Color,
+    AppHandle, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+struct AppState {
+    shared: Arc<controller::Shared>,
+    events: UnboundedSender<controller::Event>,
+}
+
+/// Must match the overlay's args in tauri.conf.json so both windows share one WebView2 engine.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-background-networking --renderer-process-limit=1";
+
+/// Created on demand and destroyed on close, so only the overlay's webview stays resident.
+pub fn show_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("Dictate")
+        .inner_size(360.0, 470.0)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .center()
+        .theme(Some(Theme::Dark))
+        .background_color(Color(0, 0, 0, 255))
+        .additional_browser_args(BROWSER_ARGS)
+        .build();
+}
+
+fn open_dictionary_file(state: &AppState) -> Result<(), String> {
+    std::process::Command::new("notepad.exe")
+        .arg(state.shared.dict.path())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn apply_autostart(app: &AppHandle, enabled: bool) {
+    let launcher = app.autolaunch();
+    let current = launcher.is_enabled().unwrap_or(false);
+    if enabled && !current {
+        let _ = launcher.enable();
+    } else if !enabled && current {
+        let _ = launcher.disable();
+    }
+}
+
+#[derive(Serialize)]
+struct SettingsView {
+    settings: Settings,
+    has_key: bool,
+    dictionary_terms: usize,
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> SettingsView {
+    SettingsView {
+        settings: state.shared.settings.read().unwrap().clone(),
+        has_key: state.shared.key.read().unwrap().is_some(),
+        dictionary_terms: state.shared.dict.current().terms.len(),
+    }
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
+    settings::save(&settings).map_err(|e| e.to_string())?;
+    apply_autostart(&app, settings.launch_at_login);
+    *state.shared.settings.write().unwrap() = settings;
+    state.shared.invalidate_warm();
+    Ok(())
+}
+
+#[tauri::command]
+fn set_api_key(state: State<AppState>, key: String) -> Result<(), String> {
+    let key = key.trim().to_string();
+    if key.len() < 20 {
+        return Err("That doesn't look like a Gemini API key".into());
+    }
+    settings::key::write(&key).map_err(|e| e.to_string())?;
+    *state.shared.key.write().unwrap() = Some(key);
+    state.shared.invalidate_warm();
+    Ok(())
+}
+
+#[tauri::command]
+fn open_dictionary(state: State<AppState>) -> Result<(), String> {
+    open_dictionary_file(&state)
+}
+
+#[tauri::command]
+fn overlay_action(state: State<AppState>, action: String) {
+    let event = match action.as_str() {
+        "stop" => controller::Event::Stop,
+        _ => controller::Event::Cancel,
+    };
+    let _ = state.events.send(event);
+}
+
+/// `dictate --import-key <file>` stores a key from a file without showing it anywhere.
+fn import_key_from_args() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == "--import-key")?;
+    let code = args
+        .get(i + 1)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|key| settings::key::write(key.trim()).is_ok())
+        .map_or(1, |ok| if ok { 0 } else { 1 });
+    Some(code)
+}
+
+pub fn run() {
+    if let Some(code) = import_key_from_args() {
+        std::process::exit(code);
+    }
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_settings(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            set_api_key,
+            open_dictionary,
+            overlay_action
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let saved = settings::load();
+            let dict = dictionary::Store::new(settings::data_dir().join("dictionary.txt"));
+            let key = settings::key::read();
+            let has_key = key.is_some();
+            let shared = Arc::new(controller::Shared::new(saved.clone(), dict, key));
+
+            let (events, rx) = unbounded_channel();
+            let audio_events = events.clone();
+            let audio = Arc::new(audio::Audio::spawn(move |message| {
+                let _ = audio_events.send(controller::Event::AudioError(message));
+            }));
+            let key_events = events.clone();
+            hotkey::start(move |key| {
+                let _ = key_events.send(controller::Event::Key(key));
+            });
+            hotkey::ensure_caps_off();
+            overlay::init(&handle);
+            tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio, rx));
+            app.manage(AppState { shared, events });
+            apply_autostart(&handle, saved.launch_at_login);
+
+            let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+            let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Dictate", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&settings_item, &dictionary_item, &separator, &quit_item])?;
+            TrayIconBuilder::with_id("dictate")
+                .icon(app.default_window_icon().cloned().expect("app icon"))
+                .tooltip("Dictate · hold Caps Lock to talk")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "settings" => show_settings(app),
+                    "dictionary" => {
+                        let _ = open_dictionary_file(&app.state::<AppState>());
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_settings(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            if !has_key {
+                show_settings(&handle);
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start Dictate")
+        .run(|_app, event| {
+            if let RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
