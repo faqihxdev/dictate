@@ -20,7 +20,16 @@
     flex: 1; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid #2b2b2b;
     background: #0b0b0b; color: #fff; font: 12px ui-monospace, "Cascadia Mono", monospace; outline: none;
   }
-  input[type=password]:focus-visible { border-color: #8a8a8a; }
+  input[type=password]:focus-visible, select:focus-visible { border-color: #8a8a8a; }
+  .select { position: relative; }
+  .select::after { content: ""; position: absolute; right: 11px; top: 11px; width: 5px; height: 5px; border: solid #8a8a8a; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+  select {
+    width: 100%; height: 28px; padding: 0 28px 0 10px; border-radius: 6px; border: 1px solid #2b2b2b;
+    background: #0b0b0b; color: #e6e6e6; font: inherit; outline: none; appearance: none; cursor: pointer;
+    text-overflow: ellipsis;
+  }
+  select:hover { background: #111; }
+  option { background: #0b0b0b; color: #e6e6e6; }
   button {
     height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #2b2b2b;
     background: #111; color: #e6e6e6; font: inherit; cursor: pointer;
@@ -64,6 +73,11 @@
       <label class="switch"><input type="checkbox" data-setting="smart_formatting" aria-label="Smart formatting"><i></i></label></div>
     <div class="row"><span id="loginLabel">Start with Windows</span>
       <label class="switch"><input type="checkbox" data-setting="launch_at_login" aria-labelledby="loginLabel"><i></i></label></div>
+  </section>
+
+  <section>
+    <label class="title" for="mic">Microphone</label>
+    <div class="select"><select id="mic"></select></div>
   </section>
 
   <section>

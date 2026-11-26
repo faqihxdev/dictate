@@ -15,7 +15,30 @@ async function refresh() {
   document.getElementById("dictCount").textContent = `${view.dictionary_terms} words`;
   document.getElementById("dictSync").textContent = view.sync;
   document.getElementById("loginLabel").textContent = view.mac ? "Open at login" : "Start with Windows";
+  await refreshMics();
 }
+
+const mic = document.getElementById("mic");
+
+async function refreshMics() {
+  const { default: fallback, devices } = await invoke("list_microphones");
+  const options = [["", fallback ? `System default · ${fallback}` : "System default"]];
+  for (const d of devices) options.push([d.id, d.name]);
+  const chosen = settings.microphone ?? "";
+  if (chosen && !devices.some((d) => d.id === chosen)) options.push([chosen, "Chosen mic · unplugged, using default"]);
+  mic.replaceChildren(...options.map(([value, label]) => new Option(label, value, false, value === chosen)));
+}
+
+mic.addEventListener("change", async () => {
+  const previous = settings.microphone;
+  settings.microphone = mic.value || null;
+  try {
+    await invoke("save_settings", { settings });
+  } catch (e) {
+    settings.microphone = previous;
+    mic.value = previous ?? "";
+  }
+});
 
 document.getElementById("saveKey").addEventListener("click", async () => {
   try {

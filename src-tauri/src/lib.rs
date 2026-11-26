@@ -25,6 +25,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 struct AppState {
     shared: Arc<controller::Shared>,
     events: UnboundedSender<controller::Event>,
+    audio: Arc<audio::Audio>,
 }
 
 /// Must match the overlay's args in tauri.conf.json so both windows share one WebView2 engine.
@@ -40,7 +41,7 @@ pub fn show_settings(app: &AppHandle) {
     }
     let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Dictate")
-        .inner_size(360.0, 490.0)
+        .inner_size(360.0, 650.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -104,6 +105,9 @@ fn get_settings(state: State<AppState>) -> SettingsView {
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
     settings::save(&settings).map_err(|e| e.to_string())?;
     apply_autostart(&app, settings.launch_at_login);
+    if state.shared.settings.read().unwrap().microphone != settings.microphone {
+        state.audio.use_device(settings.microphone.clone());
+    }
     *state.shared.settings.write().unwrap() = settings;
     state.shared.invalidate_warm();
     Ok(())
@@ -119,6 +123,11 @@ fn set_api_key(state: State<AppState>, key: String) -> Result<(), String> {
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
     Ok(())
+}
+
+#[tauri::command]
+async fn list_microphones() -> Result<audio::Microphones, String> {
+    tauri::async_runtime::spawn_blocking(audio::microphones).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -214,6 +223,7 @@ pub fn run() {
             get_settings,
             save_settings,
             set_api_key,
+            list_microphones,
             open_dictionary,
             overlay_action
         ])
@@ -229,7 +239,7 @@ pub fn run() {
 
             let (events, rx) = unbounded_channel();
             let audio_events = events.clone();
-            let audio = Arc::new(audio::Audio::spawn(move |message| {
+            let audio = Arc::new(audio::Audio::spawn(saved.microphone.clone(), move |message| {
                 let _ = audio_events.send(controller::Event::AudioError(message));
             }));
             let key_events = events.clone();
@@ -238,9 +248,9 @@ pub fn run() {
             });
             hotkey::ensure_caps_off();
             overlay::init(&handle);
-            tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio, rx));
+            tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio.clone(), rx));
             sync::start(shared.clone());
-            app.manage(AppState { shared, events });
+            app.manage(AppState { shared, events, audio });
             apply_autostart(&handle, saved.launch_at_login);
 
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;

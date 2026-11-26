@@ -8,6 +8,8 @@ pub struct Settings {
     pub single_line_terminals: bool,
     pub smart_formatting: bool,
     pub launch_at_login: bool,
+    /// A cpal device id; None follows the system default microphone.
+    pub microphone: Option<String>,
 }
 
 impl Default for Settings {
@@ -17,6 +19,7 @@ impl Default for Settings {
             single_line_terminals: true,
             smart_formatting: true,
             launch_at_login: true,
+            microphone: None,
         }
     }
 }

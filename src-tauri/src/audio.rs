@@ -18,6 +18,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Sample, SampleFormat,
 };
+use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub const RATE: u32 = 16_000;
@@ -29,6 +30,7 @@ type Sink = Arc<Mutex<Option<UnboundedSender<Vec<i16>>>>>;
 enum Cmd {
     Start(UnboundedSender<Vec<i16>>),
     Stop,
+    UseDevice(Option<String>),
 }
 
 pub struct Audio {
@@ -36,14 +38,42 @@ pub struct Audio {
     level: Arc<AtomicU32>,
 }
 
+#[derive(Serialize)]
+pub struct Microphone {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct Microphones {
+    pub default: Option<String>,
+    pub devices: Vec<Microphone>,
+}
+
+/// Input devices by display name, with the id `UseDevice` takes.
+pub fn microphones() -> Microphones {
+    let host = cpal::default_host();
+    let name = |d: &cpal::Device| d.description().ok().map(|desc| desc.name().to_string());
+    let devices = host
+        .input_devices()
+        .map(|devices| {
+            devices
+                .filter_map(|d| Some(Microphone { id: d.id().ok()?.to_string(), name: name(&d)? }))
+                .collect()
+        })
+        .unwrap_or_default();
+    Microphones { default: host.default_input_device().as_ref().and_then(name), devices }
+}
+
 impl Audio {
-    pub fn spawn(on_error: impl Fn(String) + Send + 'static) -> Self {
+    /// `device` is a microphone id from `microphones()`; None follows the system default.
+    pub fn spawn(device: Option<String>, on_error: impl Fn(String) + Send + 'static) -> Self {
         let (cmd, rx) = mpsc::channel();
         let level = Arc::new(AtomicU32::new(0));
         let level_thread = level.clone();
         thread::Builder::new()
             .name("audio".into())
-            .spawn(move || run(rx, level_thread, on_error))
+            .spawn(move || run(rx, device, level_thread, on_error))
             .expect("spawn audio thread");
         Audio { cmd, level }
     }
@@ -56,24 +86,40 @@ impl Audio {
         let _ = self.cmd.send(Cmd::Stop);
     }
 
+    /// Takes effect from the next dictation.
+    pub fn use_device(&self, device: Option<String>) {
+        let _ = self.cmd.send(Cmd::UseDevice(device));
+    }
+
     /// RMS of the last ~33 ms of input, 0.0 to 1.0.
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 }
 
-fn run(rx: mpsc::Receiver<Cmd>, level: Arc<AtomicU32>, on_error: impl Fn(String)) {
+fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32>, on_error: impl Fn(String)) {
     let sink: Sink = Arc::new(Mutex::new(None));
     let mut stream: Option<(cpal::Stream, Arc<AtomicBool>)> = None;
+    let mut stale = false;
     let mut last_stop = Instant::now();
     loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(Cmd::UseDevice(id)) => {
+                device = id;
+                stale = true;
+                if sink.lock().unwrap().is_none() {
+                    stream = None;
+                    level.store(0, Ordering::Relaxed);
+                }
+            }
             Ok(Cmd::Start(tx)) => {
                 *sink.lock().unwrap() = Some(tx);
                 let healthy = stream.as_ref().is_some_and(|(_, dead)| !dead.load(Ordering::Relaxed));
-                if !healthy {
+                if !healthy || stale {
                     stream = None;
-                    match open(sink.clone(), level.clone()) {
+                    stale = false;
+                    level.store(0, Ordering::Relaxed);
+                    match open(device.as_deref(), sink.clone(), level.clone()) {
                         Ok(s) => stream = Some(s),
                         Err(e) => {
                             *sink.lock().unwrap() = None;
@@ -98,9 +144,13 @@ fn run(rx: mpsc::Receiver<Cmd>, level: Arc<AtomicU32>, on_error: impl Fn(String)
     }
 }
 
-fn open(sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
-    let device = cpal::default_host()
-        .default_input_device()
+/// Opens the chosen microphone, or the system default when it is unset or unplugged.
+fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
+    let host = cpal::default_host();
+    let device = id
+        .and_then(|id| id.parse::<cpal::DeviceId>().ok())
+        .and_then(|id| host.device_by_id(&id))
+        .or_else(|| host.default_input_device())
         .ok_or_else(|| anyhow::anyhow!("No microphone found"))?;
     let config = device.default_input_config()?;
     let dead = Arc::new(AtomicBool::new(false));

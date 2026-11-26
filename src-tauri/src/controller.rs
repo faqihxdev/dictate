@@ -8,7 +8,7 @@ use std::{
     fs::OpenOptions,
     io::Write,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
         Arc, Mutex, RwLock,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -41,6 +41,8 @@ const TAIL: Duration = Duration::from_millis(100);
 const HANDS_FREE_MAX: Duration = Duration::from_secs(9 * 60 + 50);
 /// Gemini closes idle sessions after about 60 s.
 const WARM_TTL: Duration = Duration::from_secs(45);
+/// Below this RMS (-60 dBFS) the whole time, the microphone sent silence.
+const SILENT: f32 = 0.001;
 
 pub enum Event {
     Key(Key),
@@ -97,6 +99,8 @@ struct Recording {
     levels: JoinHandle<()>,
     started: Instant,
     warm_age: Option<Duration>,
+    /// Loudest level seen, as f32 bits.
+    peak: Arc<AtomicU32>,
 }
 
 struct Ctx {
@@ -261,11 +265,16 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
 
     let app = ctx.app.clone();
     let audio = ctx.audio.clone();
+    let peak = Arc::new(AtomicU32::new(0));
+    let peak_levels = peak.clone();
     let levels = tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(33));
         loop {
             tick.tick().await;
-            overlay::level(&app, audio.level());
+            let level = audio.level();
+            // Non-negative floats order the same as their bit patterns.
+            peak_levels.fetch_max(level.to_bits(), Ordering::Relaxed);
+            overlay::level(&app, level);
         }
     });
 
@@ -275,6 +284,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         levels,
         started: Instant::now(),
         warm_age,
+        peak,
     })
 }
 
@@ -289,6 +299,12 @@ fn cancel(ctx: &Ctx, rec: Recording) {
 fn finish(ctx: &Ctx, rec: Recording) {
     hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
     rec.levels.abort();
+    // Gemini never ends a turn of pure silence, so catch a dead microphone here.
+    if f32::from_bits(rec.peak.load(Ordering::Relaxed)) < SILENT {
+        ctx.audio.stop();
+        let _ = rec.ctrl.send(stt::Ctrl::Cancel);
+        return ctx.flash("No sound from the mic · pick one in Settings", 3500);
+    }
     let settings = ctx.shared.settings.read().unwrap().clone();
     if settings.sounds {
         sounds::stop();

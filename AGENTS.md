@@ -14,4 +14,5 @@ Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, rele
 
 - macOS only reports Caps Lock as a lock toggle, so while Dictate runs it remaps Caps Lock to F18 with `hidutil` and restores it on quit.
 - Build the Mac app on the Mac: pipe `python scripts/mac_signing_pass.py` from the PC into `scripts/build-mac.sh`. Its self-signed identity keeps the Mac's Microphone and Accessibility grants across rebuilds; an ad-hoc signature loses them.
+- Failed dictations are logged to `errors.jsonl` in the data folder. Gemini never ends a turn of pure silence, so a dead microphone used to show up as a timeout; the controller now catches it first.
 - `sync/` is a Cloudflare Worker at dictate.utf.sh that merges dictionary.txt between machines. Dictation never waits on it. Each machine gets its token with `dictate --import-sync <file>`.
