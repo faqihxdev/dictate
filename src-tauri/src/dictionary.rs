@@ -1,4 +1,4 @@
-//! Plain-text dictionary at %APPDATA%\Dictate\dictionary.txt.
+//! Plain-text dictionary.txt in the app's data folder.
 //! A line is either a term ("Growatt") sent to Gemini as custom vocabulary,
 //! or a replacement ("btw -> by the way") applied after transcription.
 
@@ -107,6 +107,8 @@ fn replace_phrase(text: &str, from: &str, to: &str) -> String {
 pub struct Store {
     path: PathBuf,
     cache: Mutex<(Option<SystemTime>, Dictionary)>,
+    /// Held while Dictate itself writes the file.
+    writing: Mutex<()>,
 }
 
 impl Store {
@@ -117,11 +119,16 @@ impl Store {
         Store {
             path,
             cache: Mutex::new((None, Dictionary::default())),
+            writing: Mutex::new(()),
         }
     }
 
     pub fn path(&self) -> &PathBuf {
         &self.path
+    }
+
+    pub fn modified(&self) -> Option<SystemTime> {
+        fs::metadata(&self.path).and_then(|m| m.modified()).ok()
     }
 
     /// Re-reads the file only when it changed on disk.
@@ -137,6 +144,7 @@ impl Store {
 
     /// Returns false when the term was already there.
     pub fn add_term(&self, term: &str) -> std::io::Result<bool> {
+        let _writing = self.writing.lock().unwrap();
         let dict = self.current();
         if dict.terms.iter().any(|t| t.eq_ignore_ascii_case(term)) {
             return Ok(false);
@@ -145,6 +153,17 @@ impl Store {
         let text = fs::read_to_string(&self.path).unwrap_or_default();
         let sep = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
         writeln!(file, "{sep}{term}")?;
+        Ok(true)
+    }
+
+    /// Replaces the file's text with `edit(current)` when it returns Some.
+    pub fn rewrite(&self, edit: impl FnOnce(&str) -> Option<String>) -> std::io::Result<bool> {
+        let _writing = self.writing.lock().unwrap();
+        let text = fs::read_to_string(&self.path).unwrap_or_default();
+        let Some(updated) = edit(&text) else { return Ok(false) };
+        let tmp = self.path.with_extension("tmp");
+        fs::write(&tmp, updated)?;
+        fs::rename(tmp, &self.path)?;
         Ok(true)
     }
 }

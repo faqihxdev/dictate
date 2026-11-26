@@ -8,7 +8,7 @@
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: #000; color: #e6e6e6; }
-  body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; padding: 18px 18px 14px; user-select: none; }
+  body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; padding: 18px 18px 14px; user-select: none; }
   h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; letter-spacing: .2px; }
   .sub { color: #8a8a8a; margin: 0 0 16px; font-size: 12px; }
   section { border-top: 1px solid #1f1f1f; padding: 12px 0; }
@@ -62,12 +62,12 @@
       <label class="switch"><input type="checkbox" data-setting="single_line_terminals" aria-label="One line in terminals"><i></i></label></div>
     <div class="row"><span>Smart formatting<small>Punctuation and self-corrections</small></span>
       <label class="switch"><input type="checkbox" data-setting="smart_formatting" aria-label="Smart formatting"><i></i></label></div>
-    <div class="row"><span>Start with Windows</span>
-      <label class="switch"><input type="checkbox" data-setting="launch_at_login" aria-label="Start with Windows"><i></i></label></div>
+    <div class="row"><span id="loginLabel">Start with Windows</span>
+      <label class="switch"><input type="checkbox" data-setting="launch_at_login" aria-labelledby="loginLabel"><i></i></label></div>
   </section>
 
   <section>
-    <div class="row"><span>Dictionary<small id="dictCount"></small></span>
+    <div class="row"><span>Dictionary<small id="dictCount"></small><small id="dictSync"></small></span>
       <button id="openDict">Edit</button></div>
   </section>
 

@@ -2,11 +2,6 @@
 
 use std::sync::OnceLock;
 
-use windows::{
-    core::PCWSTR,
-    Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
-};
-
 const RATE: u32 = 44_100;
 
 fn tick(freq: f32, ms: u32, volume: f32) -> Vec<u8> {
@@ -36,19 +31,61 @@ fn tick(freq: f32, ms: u32, volume: f32) -> Vec<u8> {
     wav
 }
 
-static START: OnceLock<Vec<u8>> = OnceLock::new();
-static STOP: OnceLock<Vec<u8>> = OnceLock::new();
+#[cfg(windows)]
+mod platform {
+    use windows::{
+        core::PCWSTR,
+        Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
+    };
 
-fn play(buf: &'static [u8]) {
-    unsafe {
-        let _ = PlaySoundW(PCWSTR(buf.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    pub struct Sound(Vec<u8>);
+
+    impl Sound {
+        pub fn new(wav: Vec<u8>) -> Self {
+            Sound(wav)
+        }
+
+        pub fn play(&self) {
+            unsafe {
+                let _ = PlaySoundW(PCWSTR(self.0.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+            }
+        }
     }
 }
 
+#[cfg(target_os = "macos")]
+mod platform {
+    use objc2::{rc::Retained, AnyThread};
+    use objc2_app_kit::NSSound;
+    use objc2_foundation::NSData;
+
+    pub struct Sound(Retained<NSSound>);
+
+    // NSSound plays on its own thread; Dictate only calls stop and play on it.
+    unsafe impl Send for Sound {}
+    unsafe impl Sync for Sound {}
+
+    impl Sound {
+        pub fn new(wav: Vec<u8>) -> Self {
+            let data = NSData::with_bytes(&wav);
+            let sound = NSSound::initWithData(NSSound::alloc(), &data).expect("valid WAV");
+            Sound(sound)
+        }
+
+        pub fn play(&self) {
+            self.0.stop();
+            self.0.play();
+        }
+    }
+}
+
+static START: OnceLock<platform::Sound> = OnceLock::new();
+static STOP: OnceLock<platform::Sound> = OnceLock::new();
+
 pub fn start() {
-    play(START.get_or_init(|| tick(1320.0, 45, 0.10)));
+    START.get_or_init(|| platform::Sound::new(tick(1320.0, 45, 0.10))).play();
 }
 
 pub fn stop() {
-    play(STOP.get_or_init(|| tick(880.0, 45, 0.10)));
+    STOP.get_or_init(|| platform::Sound::new(tick(880.0, 45, 0.10))).play();
 }

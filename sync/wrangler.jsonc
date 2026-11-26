@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dictate-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "dictate.utf.sh", "custom_domain": true }],
+  // Secret: TOKEN_HASH, the SHA-256 hex of the sync token both machines share.
+  "durable_objects": { "bindings": [{ "name": "DICTIONARY", "class_name": "Dictionary" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Dictionary"] }]
+}

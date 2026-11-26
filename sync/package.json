@@ -1,0 +1,16 @@
+{
+  "name": "dictate-sync",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.1.1",
+  "scripts": {
+    "check": "tsc --noEmit && vitest run",
+    "deploy": "pnpm check && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261016.1",
+    "typescript": "^7.0.2",
+    "vitest": "5.0.5",
+    "wrangler": "^4.160.0"
+  }
+}

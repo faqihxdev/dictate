@@ -1,6 +1,6 @@
 # Dictate: agent notes
 
-Windows tray app that replaces Wispr Flow: hold Caps Lock, speak, release, and the transcript from Gemini 3.5 Transcribe Live is pasted into the focused app. Latency matters most. The Wispr baseline was 485 ms from release to paste, so measure changes against `history.jsonl` in the app's data folder.
+Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, release, and the transcript from Gemini 3.5 Transcribe Live is pasted into the focused app. Latency matters most. The Wispr baseline was 485 ms from release to paste, so measure changes against `history.jsonl` in the app's data folder.
 
 ## Non-obvious constraints
 
@@ -9,3 +9,9 @@ Windows tray app that replaces Wispr Flow: hold Caps Lock, speak, release, and t
 - The overlay must never take focus, or text pastes into the wrong window.
 - The keyboard hook ignores injected keys, so a person has to test Caps Lock. `dictate.exe --selftest <key-file> <16 kHz mono pcm>` tests the transcription path without one.
 - Keep personal data out of Git: dictionary words, recordings, `data/`.
+
+2026-11-27
+
+- macOS only reports Caps Lock as a lock toggle, so while Dictate runs it remaps Caps Lock to F18 with `hidutil` and restores it on quit.
+- Build the Mac app on the Mac: pipe `python scripts/mac_signing_pass.py` from the PC into `scripts/build-mac.sh`. Its self-signed identity keeps the Mac's Microphone and Accessibility grants across rebuilds; an ad-hoc signature loses them.
+- `sync/` is a Cloudflare Worker at dictate.utf.sh that merges dictionary.txt between machines. Dictation never waits on it. Each machine gets its token with `dictate --import-sync <file>`.

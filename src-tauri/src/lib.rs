@@ -7,6 +7,7 @@ mod paste;
 mod settings;
 mod sounds;
 mod stt;
+mod sync;
 
 use std::sync::Arc;
 
@@ -27,6 +28,7 @@ struct AppState {
 }
 
 /// Must match the overlay's args in tauri.conf.json so both windows share one WebView2 engine.
+#[cfg(windows)]
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-background-networking --renderer-process-limit=1";
 
 /// Created on demand and destroyed on close, so only the overlay's webview stays resident.
@@ -36,21 +38,32 @@ pub fn show_settings(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Dictate")
-        .inner_size(360.0, 470.0)
+        .inner_size(360.0, 490.0)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .center()
         .theme(Some(Theme::Dark))
-        .background_color(Color(0, 0, 0, 255))
-        .additional_browser_args(BROWSER_ARGS)
-        .build();
+        .background_color(Color(0, 0, 0, 255));
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(BROWSER_ARGS);
+    if let Ok(w) = builder.build() {
+        let _ = w.set_focus();
+    }
 }
 
 fn open_dictionary_file(state: &AppState) -> Result<(), String> {
-    std::process::Command::new("notepad.exe")
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("notepad.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.arg("-t");
+        c
+    };
+    command
         .arg(state.shared.dict.path())
         .spawn()
         .map(|_| ())
@@ -72,6 +85,8 @@ struct SettingsView {
     settings: Settings,
     has_key: bool,
     dictionary_terms: usize,
+    sync: String,
+    mac: bool,
 }
 
 #[tauri::command]
@@ -80,6 +95,8 @@ fn get_settings(state: State<AppState>) -> SettingsView {
         settings: state.shared.settings.read().unwrap().clone(),
         has_key: state.shared.key.read().unwrap().is_some(),
         dictionary_terms: state.shared.dict.current().terms.len(),
+        sync: sync::status(),
+        mac: cfg!(target_os = "macos"),
     }
 }
 
@@ -98,7 +115,7 @@ fn set_api_key(state: State<AppState>, key: String) -> Result<(), String> {
     if key.len() < 20 {
         return Err("That doesn't look like a Gemini API key".into());
     }
-    settings::key::write(&key).map_err(|e| e.to_string())?;
+    settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|e| e.to_string())?;
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
     Ok(())
@@ -118,16 +135,18 @@ fn overlay_action(state: State<AppState>, action: String) {
     let _ = state.events.send(event);
 }
 
-/// `dictate --import-key <file>` stores a key from a file without showing it anywhere.
-fn import_key_from_args() -> Option<i32> {
+/// `dictate --import-key <file>` stores the Gemini key, and `--import-sync <file>`
+/// the sync settings as {"url", "token"} JSON, without showing them anywhere.
+fn import_from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
-    let i = args.iter().position(|a| a == "--import-key")?;
-    let code = args
-        .get(i + 1)
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|key| settings::key::write(key.trim()).is_ok())
-        .map_or(1, |ok| if ok { 0 } else { 1 });
-    Some(code)
+    let i = args.iter().position(|a| a == "--import-key" || a == "--import-sync")?;
+    let contents = args.get(i + 1).and_then(|path| std::fs::read_to_string(path).ok());
+    let ok = match (args[i].as_str(), contents) {
+        ("--import-key", Some(key)) => settings::secret::write(settings::secret::GEMINI_KEY, key.trim()).is_ok(),
+        (_, Some(json)) => sync::import(&json).is_ok(),
+        _ => false,
+    };
+    Some(if ok { 0 } else { 1 })
 }
 
 /// Panics abort the release build, so record them where they can be found.
@@ -184,7 +203,7 @@ fn selftest_from_args() -> Option<i32> {
 pub fn run() {
     install_crash_log();
     let _ = rustls::crypto::ring::default_provider().install_default();
-    if let Some(code) = import_key_from_args().or_else(selftest_from_args) {
+    if let Some(code) = import_from_args().or_else(selftest_from_args) {
         std::process::exit(code);
     }
 
@@ -202,7 +221,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let saved = settings::load();
             let dict = dictionary::Store::new(settings::data_dir().join("dictionary.txt"));
-            let key = settings::key::read();
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let key = settings::secret::read(settings::secret::GEMINI_KEY);
             let has_key = key.is_some();
             let shared = Arc::new(controller::Shared::new(saved.clone(), dict, key));
 
@@ -218,6 +239,7 @@ pub fn run() {
             hotkey::ensure_caps_off();
             overlay::init(&handle);
             tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio, rx));
+            sync::start(shared.clone());
             app.manage(AppState { shared, events });
             apply_autostart(&handle, saved.launch_at_login);
 
@@ -226,11 +248,17 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit Dictate", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&settings_item, &dictionary_item, &separator, &quit_item])?;
-            TrayIconBuilder::with_id("dictate")
+            #[cfg(windows)]
+            let tray = TrayIconBuilder::with_id("dictate")
                 .icon(app.default_window_icon().cloned().expect("app icon"))
-                .tooltip("Dictate · hold Caps Lock to talk")
+                .show_menu_on_left_click(false);
+            #[cfg(target_os = "macos")]
+            let tray = TrayIconBuilder::with_id("dictate")
+                .icon(tauri::include_image!("icons/tray.png"))
+                .icon_as_template(true)
+                .show_menu_on_left_click(true);
+            tray.tooltip("Dictate · hold Caps Lock to talk")
                 .menu(&menu)
-                .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "settings" => show_settings(app),
                     "dictionary" => {
@@ -240,6 +268,10 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
+                    // A menu bar icon opens its menu on click; the Windows tray opens Settings.
+                    if cfg!(target_os = "macos") {
+                        return;
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -258,11 +290,9 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("failed to start Dictate")
-        .run(|_app, event| {
-            if let RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() {
-                    api.prevent_exit();
-                }
-            }
+        .run(|_app, event| match event {
+            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            RunEvent::Exit => hotkey::shutdown(),
+            _ => {}
         });
 }

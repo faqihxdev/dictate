@@ -333,10 +333,10 @@ fn finish(ctx: &Ctx, rec: Recording) {
                 let generation = ctx.show("done", Some(format!("{words} words")));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
-            Ok(paste::Outcome::CopiedOnly) => ctx.flash("Copied · press Ctrl+V", 2500),
+            Ok(paste::Outcome::CopiedOnly) => ctx.flash("Copied · press Ctrl+V to paste", 2500),
             Err(_) => ctx.flash("Couldn't paste", 2000),
         }
-        log_history(&target.exe, spoken, transcribed_ms, total_ms, &text);
+        log_history(&target.app, spoken, transcribed_ms, total_ms, &text);
     });
 }
 
