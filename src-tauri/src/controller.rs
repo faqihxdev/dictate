@@ -47,8 +47,9 @@ const SILENT: f32 = 0.001;
 const STILL_WORKING_AFTER: Duration = Duration::from_secs(2);
 /// Upper bound on the automatic retry, connection included.
 const RETRY_BUDGET: Duration = Duration::from_secs(15);
-/// A silent hold this long points at the microphone, so Settings opens.
-const SILENT_HOLD_FOR_SETTINGS: Duration = Duration::from_secs(2);
+/// A recording shorter than this without speech is usually a change of mind. A
+/// longer silent one points at the microphone, so Settings opens.
+const SHORT_HOLD: Duration = Duration::from_secs(2);
 /// Hands-free warns with a tick this long before it pastes on its own.
 const CAP_WARNING: Duration = Duration::from_secs(20);
 /// Past this much hands-free speech, Esc or the cancel button asks for a second press.
@@ -493,9 +494,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
         hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
         ctx.audio.stop();
         let _ = rec.ctrl.send(stt::Ctrl::Cancel);
-        // A short silent hold is usually a change of mind; only a longer one
-        // points at the microphone.
-        if rec.started.elapsed() < SILENT_HOLD_FOR_SETTINGS {
+        if rec.started.elapsed() < SHORT_HOLD {
             return ctx.fail("No sound. Is the mic muted?", 2000);
         }
         return ctx.fail_in_settings(
@@ -568,6 +567,12 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
             Ok(Ok(None)) => return,
             _ if !visible => return,
+            Ok(Ok(Some(_))) if spoken < SHORT_HOLD => {
+                if settings.sounds {
+                    sounds::cancel();
+                }
+                return ctx.hide();
+            }
             Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that. Try again", 2000),
             // Only if this key is still the saved one; a key replaced meanwhile is fine.
             Ok(Err(e)) if e.to_string().contains("API key") => {

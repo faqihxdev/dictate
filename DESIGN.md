@@ -25,6 +25,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **A newer recording owns the pill.** If an older dictation finishes while you are recording again, its text is still pasted or copied and logged, but its message isn't shown over the active recording.
 - **The overlay stays one size.** It is a fixed 280×56 window; long or enlarged text ends in an ellipsis rather than growing the pill onto a second line.
 - **Problems Settings can fix are shown there.** A rejected key or a microphone failure is remembered and shown in its Settings section, with a button to the system page that fixes it, until the key or microphone changes or a dictation succeeds. With a known-rejected key, Caps Lock opens Settings instead of recording.
+- **A short recording without speech ends like a cancel.** Under 2 s with no words, the pill closes with the cancel tick about a second after release. Gemini reports no speech by ending voice activity without a transcript. Longer ones say "Didn't catch that".
 - **A quick tap is never transcribed.** A press under 250 ms is the first half of a double tap; if no second tap follows it is discarded silently, even if it caught a sound.
 - **Overlapping dictations paste in the order they finish.** Holding a slow result back to keep order would delay every paste behind it.
 - **The pill is compact in every state.** Hands-free is as wide as its content; the countdown reads "−0:14" so it is as wide as the timer and the stop button stays put.

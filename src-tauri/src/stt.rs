@@ -27,6 +27,9 @@ const MAX_SAMPLES_PER_MESSAGE: usize = 16_000;
 const SEND_THRESHOLD: usize = 1_600;
 const FINAL_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+/// Gemini never completes a turn without speech. It reports the end of voice
+/// activity instead, with no words before it; anything still on its way gets this long.
+const NO_SPEECH_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub struct Config {
@@ -144,6 +147,8 @@ pub async fn run_session(
     let mut finished = false;
     let mut deadline = Instant::now() + Duration::from_secs(3600);
     let mut parts: Vec<String> = Vec::new();
+    let mut heard_words = false;
+    let mut no_speech = false;
 
     macro_rules! flush {
         () => {
@@ -199,7 +204,15 @@ pub async fn run_session(
                         bail!("Gemini error: {err}");
                     }
                     let content = &v["serverContent"];
+                    if content["interimInputTranscription"]["text"].is_string() {
+                        heard_words = true;
+                    }
+                    if finished && !heard_words && v["voiceActivity"]["type"] == "ACTIVITY_END" {
+                        no_speech = true;
+                        deadline = deadline.min(Instant::now() + NO_SPEECH_GRACE);
+                    }
                     if let Some(text) = content["inputTranscription"]["text"].as_str() {
+                        heard_words = true;
                         if smart {
                             parts = vec![text.to_string()];
                         } else {
@@ -215,7 +228,13 @@ pub async fn run_session(
                 Some(Err(e)) => return Err(anyhow!(e)),
                 None => bail!("Gemini closed the connection"),
             },
-            _ = sleep_until(deadline), if finished => bail!("Gemini took too long to answer"),
+            _ = sleep_until(deadline), if finished => {
+                if no_speech && !heard_words {
+                    let _ = tx.close().await;
+                    return Ok(Some(String::new()));
+                }
+                bail!("Gemini took too long to answer")
+            }
         }
     }
     let _ = tx.close().await;
