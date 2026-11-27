@@ -29,12 +29,16 @@
   h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
   small { display: block; color: var(--muted); font-size: 12px; }
   .status { font-size: 12px; color: var(--muted); margin: 6px 0 0; user-select: text; }
-  .status.error { color: #fff; }
-  /* The same "!" disc the overlay uses for errors. */
-  .status.error::before {
-    content: "!"; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
-    border-radius: 50%; background: #fff; color: #000; font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
+  .status.error, .status.ok { color: #fff; padding-left: 20px; text-indent: -20px; }
+  /* The same "!" disc and check the overlay uses. */
+  .status.error::before, .status.ok::before {
+    display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; text-indent: 0;
   }
+  .status.error::before {
+    content: "!"; border-radius: 50%; background: #fff; color: #000;
+    font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
+  }
+  .status.ok::before { content: "✓"; font: 700 12px/14px "Segoe UI Symbol", "Segoe UI", system-ui, sans-serif; text-align: center; }
 
   .key { display: flex; flex-wrap: wrap; gap: 6px; }
   input[type=password], select {
@@ -79,6 +83,7 @@
   .switch input:checked + i { background: #fff; border-color: #fff; }
   .switch input:checked + i::after { transform: translateX(12px); background: #000; }
   .row:hover .switch i { border-color: #8a8a8a; }
+  .row:hover .switch input:checked + i { background: #d0d0d0; border-color: #d0d0d0; }
 
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 12px; }
   dt { color: #fff; } dd { margin: 0; color: var(--muted); }
@@ -130,6 +135,7 @@
     <h2 id="micTitle"><label for="mic">Microphone</label></h2>
     <div class="select"><select id="mic" aria-describedby="micStatus"></select></div>
     <p id="micStatus" class="status" role="status" hidden></p>
+    <p id="micError" class="status" role="alert" hidden></p>
     <button id="micFix" class="link" hidden></button>
   </section>
 
@@ -144,7 +150,7 @@
     <h2 id="keysTitle">Shortcuts</h2>
     <dl>
       <dt><kbd>Caps Lock</kbd> hold</dt><dd>Talk, release to paste</dd>
-      <dt><kbd>Caps Lock</kbd> ×2</dt><dd>Hands-free, tap again to paste</dd>
+      <dt><kbd>Caps Lock</kbd> twice</dt><dd>Hands-free, tap again to paste</dd>
       <dt><kbd>Esc</kbd></dt><dd>Cancel</dd>
       <dt><kbd>Ctrl</kbd> <kbd>Caps Lock</kbd></dt><dd>Add selected word</dd>
       <dt><kbd>Shift</kbd> <kbd>Caps Lock</kbd></dt><dd>Real caps lock</dd>

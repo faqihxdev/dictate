@@ -74,5 +74,5 @@ pub fn foreground() -> Target {
         .map(|id| id.to_string().to_lowercase())
         .unwrap_or_default();
     let window = front.map(|a| a.processIdentifier() as usize).unwrap_or(0);
-    Target { app, window, elevated: false }
+    Target { app, window, elevated: false, own: window == std::process::id() as usize }
 }

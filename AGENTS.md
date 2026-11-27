@@ -7,7 +7,7 @@ Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, rele
 - Gemini Live sends JSON in binary frames and closes idle sessions after about 60 s. Sessions cap at 10 min.
 - rustls needs its `ring` provider installed at startup, or the first connection panics.
 - The overlay must never take focus, or text pastes into the wrong window.
-- The keyboard hook ignores injected keys, so a person has to test Caps Lock. `dictate.exe --selftest <key-file> <16 kHz mono pcm>` tests the transcription path without one.
+- The keyboard hook ignores injected keys. `dictate.exe --selftest <key-file> <16 kHz mono pcm>` tests the transcription path without one.
 - Keep personal data out of Git: dictionary words, recordings, `data/`.
 
 2026-11-27
@@ -15,4 +15,7 @@ Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, rele
 - macOS only reports Caps Lock as a lock toggle, so while Dictate runs it remaps Caps Lock to F18 with `hidutil` and restores it on quit.
 - Build the Mac app on the Mac: pipe `python scripts/mac_signing_pass.py` from the PC into `scripts/build-mac.sh`. Its self-signed identity keeps the Mac's Microphone and Accessibility grants across rebuilds; an ad-hoc signature loses them.
 - Failed dictations are logged to `errors.jsonl` in the data folder. Gemini never ends a turn of pure silence, so a dead microphone used to show up as a timeout; the controller now catches it first.
+- To drive the hotkey from a script on Windows, start Dictate with `DICTATE_TEST_KEYS=1` and send keys with `SendInput` and `dwExtraInfo = 0x44494354`. Other injected keys stay ignored. Cancel with Esc so nothing is pasted.
+- Never call tao's `set_ignore_cursor_events` on the overlay after startup on Windows. The overlay is shown with raw `SetWindowPos`, so tao thinks it is hidden and hides it again. Use `overlay::platform::click_through`.
+- `DESIGN.md` holds the target feel and settled UI decisions.
 - `sync/` is a Cloudflare Worker at dictate.utf.sh that merges dictionary.txt between machines. Dictation never waits on it. Each machine gets its token with `dictate --import-sync <file>`.

@@ -54,7 +54,7 @@ static STATUS: Mutex<Status> = Mutex::new(Status::Off);
 pub fn status() -> String {
     match *STATUS.lock().unwrap() {
         Status::Off => "Only on this device".into(),
-        Status::Failed => "Sync paused · retrying".into(),
+        Status::Failed => "Sync paused. Retrying".into(),
         Status::Synced(at) => {
             let mins = at.elapsed().map(|d| d.as_secs() / 60).unwrap_or(0);
             match mins {

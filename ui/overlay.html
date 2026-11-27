@@ -21,6 +21,7 @@
     transition: width 140ms cubic-bezier(.2, .8, .2, 1);
   }
   .pill[hidden] { display: none; }
+  .pill.out { opacity: 0; transform: translateY(3px); transition: opacity 100ms ease-in, transform 100ms ease-in; }
   .pill[data-state="handsfree"] { padding: 0 3px; }
   @keyframes in { from { opacity: 0; transform: translateY(4px) scale(.96); } }
 
@@ -36,14 +37,19 @@
   @keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 
   .timer { color: #a0a0a0; font-variant-numeric: tabular-nums; flex: none; }
+  /* Trim each text box to cap height so flex centring centres the letters themselves;
+     Segoe UI's tall ascender otherwise leaves them about 0.6 px low. */
+  .timer, .msg > span { text-box: trim-both cap alphabetic; }
   .timer.ending { color: #fff; }
-  .msg { display: flex; min-width: 0; white-space: nowrap; line-height: 16px; }
-  .msg > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .msg { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+  /* clip with a margin keeps descenders visible outside the trimmed box. */
+  .msg > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; min-width: 0; }
   .msg > .fixed { flex: none; }
   .check { box-sizing: border-box; width: 14px; height: 14px; padding: 1px; flex: none; }
   .bang {
     width: 14px; height: 14px; flex: none; border-radius: 50%; background: #fff; color: #000;
-    font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
+    font: 700 10px/13px "Segoe UI", system-ui, sans-serif; text-align: center;
+    box-sizing: border-box; padding-bottom: 1px;
   }
   .btn {
     all: unset; box-sizing: border-box; width: 24px; height: 24px; flex: none; border-radius: 50%;
@@ -61,8 +67,8 @@
   .bars, .dots, .timer, .msg, .btn, .check, .bang { display: none; }
   [data-state="listening"] .bars,
   [data-state="handsfree"] .bars,
-  [data-state="handsfree"] .timer,
   [data-state="finishing"] .dots { display: flex; }
+  [data-state="handsfree"] .timer { display: block; }
   [data-state="handsfree"] .btn { display: grid; }
   [data-state="done"] .check,
   [data-tone="ok"] .check,
@@ -87,6 +93,7 @@
     .check path { stroke: CanvasText; }
     .bang { background: CanvasText; color: Canvas; forced-color-adjust: none; }
     .btn { border: 1px solid ButtonText; }
+    .stop { background: Highlight; color: HighlightText; border-color: Highlight; forced-color-adjust: none; }
   }
 </style>
 </head>

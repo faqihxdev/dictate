@@ -43,7 +43,7 @@ pub fn show_settings(app: &AppHandle) {
     SETTINGS_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
     // Hidden until the page reports its height through fit_settings.
     let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-        .title("Dictate")
+        .title("Dictate Settings")
         // Tall enough that the first measurement never wraps around a scrollbar.
         .inner_size(360.0, 900.0)
         .visible(false)
@@ -76,22 +76,24 @@ fn reveal(w: &tauri::WebviewWindow) {
 }
 
 /// Sizes Settings to its content, capped to the screen, then shows it. The page
-/// reports CSS pixels and its viewport height; enlarged text makes CSS pixels
-/// larger than window pixels, so the ratio converts between them.
+/// reports its height in CSS px and its device pixel ratio, which includes
+/// Windows text scaling; the window keeps a 360 CSS px wide layout at any scale.
 #[tauri::command]
-fn fit_settings(app: AppHandle, height: f64, viewport: f64) {
+fn fit_settings(app: AppHandle, height: f64, ratio: f64) {
     let Some(w) = app.get_webview_window("settings") else { return };
-    let (Ok(inner), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
-    let screen = w
-        .current_monitor()
-        .ok()
-        .flatten()
-        .map(|m| m.work_area().size.height as f64)
-        .unwrap_or(1200.0);
-    let wanted = inner.height as f64 * height / viewport.max(1.0);
-    let physical = wanted.clamp(200.0 * scale, screen - 80.0 * scale);
-    let _ = w.set_size(tauri::PhysicalSize::new(inner.width as f64, physical));
+    let Ok(scale) = w.scale_factor() else { return };
+    let ratio = ratio.max(scale);
+    let screen = w.current_monitor().ok().flatten().map(|m| m.work_area().size).unwrap_or(tauri::PhysicalSize::new(1920, 1080));
+    let width = (360.0 * ratio).min(screen.width as f64 - 40.0 * scale);
+    let physical = (height * ratio).clamp(200.0 * scale, screen.height as f64 - 80.0 * scale);
+    let _ = w.set_size(tauri::PhysicalSize::new(width, physical));
     reveal(&w);
+}
+
+/// The overlay page reports its device pixel ratio, from which it learns the text scale.
+#[tauri::command]
+fn overlay_scale(app: AppHandle, ratio: f64) {
+    overlay::set_pixel_ratio(&app, ratio);
 }
 
 /// Opens the system page that fixes a microphone problem: privacy or sound.
@@ -144,6 +146,8 @@ fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
+/// Passed by the sign-in entry, so a launch by hand can be told apart.
+const AUTOSTART_ARG: &str = "--autostart";
 
 fn tray_tooltip(ready: bool) -> &'static str {
     if ready {
@@ -220,6 +224,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
         apply_autostart(&app, settings.launch_at_login).map_err(|_| {
             "Couldn't change the startup setting. Try again".to_string()
         })?;
+        state.shared.clear_problem("startup");
     }
     if settings::save(&settings).is_err() {
         if startup_changed {
@@ -249,7 +254,7 @@ async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) ->
     };
     let message = match check {
         KeyCheck::Rejected => return Err("Gemini rejected this key. Check it and paste it again".into()),
-        KeyCheck::Works => "Key works. Hold Caps Lock to talk",
+        KeyCheck::Works => "Key works. Close this window, then hold Caps Lock to talk",
         KeyCheck::Unknown => "Saved. Couldn't check it with Gemini right now",
     };
     settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|_| "Couldn't save the key".to_string())?;
@@ -374,7 +379,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_settings(app)))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
@@ -386,6 +391,7 @@ pub fn run() {
             list_microphones,
             open_dictionary,
             overlay_pill,
+            overlay_scale,
             overlay_action
         ])
         .setup(|app| {
@@ -417,8 +423,17 @@ pub fn run() {
             sync::start(shared.clone());
             app.manage(AppState { shared, events, audio });
             // Only on first run: afterwards Windows' own startup switch is respected.
+            let launcher = handle.autolaunch();
             if first_run {
-                let _ = apply_autostart(&handle, saved.launch_at_login);
+                if apply_autostart(&handle, saved.launch_at_login).is_err() {
+                    handle.state::<AppState>().shared.set_problem(
+                        "startup",
+                        "Couldn't turn on Start with Windows. Turn the switch off and on to try again.",
+                    );
+                }
+            } else if launcher.is_enabled().unwrap_or(false) {
+                // Rewrites an entry made before AUTOSTART_ARG existed; leaves a disabled one alone.
+                let _ = launcher.enable();
             }
 
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
@@ -464,7 +479,10 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            if !has_key {
+            // Started at sign-in: stay in the tray. Started by hand from Start or a
+            // shortcut: show Settings, since the tray icon is often hidden.
+            let at_sign_in = std::env::args().any(|a| a == AUTOSTART_ARG);
+            if !has_key || !at_sign_in {
                 show_settings(&handle);
             }
             Ok(())

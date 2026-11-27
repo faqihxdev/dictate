@@ -31,6 +31,9 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
 
 pub fn init(app: &AppHandle) {
     if let Some(w) = window(app) {
+        // Once, while the window is still hidden, let tao make it click-through and
+        // layered the way it renders correctly. Later toggles go through
+        // platform::click_through, which never asks tao to re-apply its styles.
         let _ = w.set_ignore_cursor_events(true);
         platform::init(&w);
     }
@@ -40,28 +43,53 @@ pub fn show(app: &AppHandle, view: View) {
     let Some(w) = window(app) else { return };
     let _ = app.emit_to("overlay", "overlay", view.clone());
     let generation = TRACKING.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = w.set_ignore_cursor_events(true);
+    platform::click_through(&w, true);
     if view.state == "handsfree" {
         track_cursor(w.clone(), generation);
     }
     platform::show(&w);
 }
 
+/// The page fades the pill out over FADE; the window hides after it, unless
+/// something new was shown meanwhile.
 pub fn hide(app: &AppHandle) {
     let Some(w) = window(app) else { return };
     let _ = app.emit_to("overlay", "overlay", View { state: "hidden", text: None, tone: None });
-    TRACKING.fetch_add(1, Ordering::SeqCst);
-    let _ = w.set_ignore_cursor_events(true);
-    platform::hide(&w);
+    let generation = TRACKING.fetch_add(1, Ordering::SeqCst) + 1;
+    platform::click_through(&w, true);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FADE).await;
+        if TRACKING.load(Ordering::SeqCst) == generation {
+            platform::hide(&w);
+        }
+    });
 }
+
+const FADE: std::time::Duration = std::time::Duration::from_millis(110);
 
 /// Bumped on every overlay change, so only the newest tracker keeps running.
 static TRACKING: AtomicU64 = AtomicU64::new(0);
 /// The pill's bounds inside the overlay window in CSS px, as the page reports them.
 static PILL: Mutex<Option<[f64; 4]>> = Mutex::new(None);
+/// How much larger than the display scale the page draws: Windows text scaling.
+/// Stored as f64 bits; 1.0 until the page reports it.
+static TEXT_SCALE: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
 
 pub fn set_pill(rect: [f64; 4]) {
     *PILL.lock().unwrap() = Some(rect);
+}
+
+/// The page reports its device pixel ratio; dividing out the display scale leaves
+/// the text scale, and the window grows by it so the page keeps its 280×56 layout.
+pub fn set_pixel_ratio(app: &AppHandle, ratio: f64) {
+    let Some(w) = window(app) else { return };
+    let display = w.scale_factor().unwrap_or(1.0);
+    let text = (ratio / display).clamp(1.0, 3.0);
+    TEXT_SCALE.store(text.to_bits(), Ordering::SeqCst);
+}
+
+fn text_scale() -> f64 {
+    f64::from_bits(TEXT_SCALE.load(Ordering::SeqCst))
 }
 
 /// The window is click-through except while the cursor is over the pill, so the
@@ -73,7 +101,7 @@ fn track_cursor(w: WebviewWindow, generation: u64) {
             let over = (|| {
                 let cursor = w.app_handle().cursor_position().ok()?;
                 let origin = w.outer_position().ok()?;
-                let scale = w.scale_factor().ok()?;
+                let scale = w.scale_factor().ok()? * text_scale();
                 let [x, y, width, height] = PILL.lock().unwrap().unwrap_or([0.0, 0.0, WIDTH, HEIGHT]);
                 let (cx, cy) = ((cursor.x - origin.x as f64) / scale, (cursor.y - origin.y as f64) / scale);
                 Some(cx >= x && cx <= x + width && cy >= y && cy <= y + height)
@@ -81,7 +109,7 @@ fn track_cursor(w: WebviewWindow, generation: u64) {
             .unwrap_or(false);
             if over != catching {
                 catching = over;
-                let _ = w.set_ignore_cursor_events(!over);
+                platform::click_through(&w, !over);
             }
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         }
@@ -103,11 +131,12 @@ mod platform {
             WindowsAndMessaging::{
                 GetForegroundWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
                 HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TRANSPARENT,
             },
         },
     };
 
-    use super::{HEIGHT, MARGIN_BOTTOM, WIDTH};
+    use super::{text_scale, HEIGHT, MARGIN_BOTTOM, WIDTH};
 
     fn hwnd(w: &WebviewWindow) -> Option<HWND> {
         w.hwnd().ok().map(|h| HWND(h.0 as _))
@@ -118,6 +147,20 @@ mod platform {
             unsafe {
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
                 SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
+            }
+        }
+    }
+
+    /// Sets the style directly. tao's set_ignore_cursor_events re-applies all of
+    /// its window styles, and since this window is shown with SetWindowPos behind
+    /// tao's back, tao believes it is hidden and hides it.
+    pub fn click_through(w: &WebviewWindow, on: bool) {
+        let Some(h) = hwnd(w) else { return };
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let next = if on { ex | WS_EX_TRANSPARENT.0 as isize } else { ex & !(WS_EX_TRANSPARENT.0 as isize) };
+            if next != ex {
+                SetWindowLongPtrW(h, GWL_EXSTYLE, next);
             }
         }
     }
@@ -137,7 +180,8 @@ mod platform {
             let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
             let scale = dpi_x as f64 / 96.0;
-            let (width, height) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
+            let page = scale * text_scale();
+            let (width, height) = ((WIDTH * page) as i32, (HEIGHT * page) as i32);
             let work = info.rcWork;
             let x = work.left + (work.right - work.left - width) / 2;
             let y = work.bottom - height - (MARGIN_BOTTOM * scale) as i32;
@@ -161,7 +205,7 @@ mod platform {
     use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
 
-    use super::{HEIGHT, MARGIN_BOTTOM, WIDTH};
+    use super::{text_scale, HEIGHT, MARGIN_BOTTOM, WIDTH};
 
     /// Above normal and floating windows, like the system's own HUDs.
     const LEVEL: isize = 101;
@@ -222,11 +266,12 @@ mod platform {
             let screen: Option<Retained<NSScreen>> = NSScreen::mainScreen(mtm);
             if let Some(screen) = screen {
                 let area = screen.visibleFrame();
+                let (width, height) = (WIDTH * text_scale(), HEIGHT * text_scale());
                 let origin = NSPoint::new(
-                    area.origin.x + (area.size.width - WIDTH) / 2.0,
+                    area.origin.x + (area.size.width - width) / 2.0,
                     area.origin.y + MARGIN_BOTTOM,
                 );
-                window.setFrame_display(NSRect::new(origin, NSSize::new(WIDTH, HEIGHT)), true);
+                window.setFrame_display(NSRect::new(origin, NSSize::new(width, height)), true);
             }
             window.orderFrontRegardless();
         });
@@ -234,5 +279,9 @@ mod platform {
 
     pub fn hide(w: &WebviewWindow) {
         with_window(w, |window, _| window.orderOut(None));
+    }
+
+    pub fn click_through(w: &WebviewWindow, on: bool) {
+        let _ = w.set_ignore_cursor_events(on);
     }
 }

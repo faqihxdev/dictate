@@ -1,4 +1,6 @@
-//! Low-level keyboard hook. It ignores injected keys, so only a person can test it.
+//! Low-level keyboard hook. It ignores injected keys, including Dictate's own
+//! paste and Caps Lock taps. With DICTATE_TEST_KEYS=1 set it also accepts injected
+//! keys whose dwExtraInfo is TEST_MARK, so a script can drive dictation in tests.
 
 use windows::Win32::{
     Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM},
@@ -18,11 +20,18 @@ fn held(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
 }
 
+/// "DICT" in ASCII.
+const TEST_MARK: usize = 0x4449_4354;
+static TEST_KEYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let injected = kb.flags.0 & LLKHF_INJECTED.0 != 0;
-        if !injected {
+        let test = injected
+            && kb.dwExtraInfo == TEST_MARK
+            && *TEST_KEYS.get_or_init(|| std::env::var_os("DICTATE_TEST_KEYS").is_some_and(|v| v == "1"));
+        if !injected || test {
             let msg = wparam.0 as u32;
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;

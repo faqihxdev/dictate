@@ -32,6 +32,8 @@ pub struct Target {
     pub window: usize,
     /// The target runs as administrator, so Windows blocks simulated keys.
     pub elevated: bool,
+    /// One of Dictate's own windows, such as Settings.
+    pub own: bool,
 }
 
 impl Target {
@@ -55,7 +57,10 @@ impl Target {
 
 pub enum Outcome {
     Pasted,
+    /// On the clipboard because the target can't take simulated keys.
     CopiedOnly,
+    /// On the clipboard because focus moved away from where the user released.
+    Moved,
 }
 
 /// The paste shortcut to show when the user has to paste by hand.
@@ -67,11 +72,27 @@ pub fn copy(text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What was on the clipboard before Dictate borrowed it.
+enum Previous {
+    Text(String),
+    Image(arboard::ImageData<'static>),
+}
+
 pub fn paste(text: &str, target: &Target) -> anyhow::Result<Outcome> {
     let mut clipboard = Clipboard::new()?;
-    let previous = clipboard.get_text().ok();
+    let previous = match clipboard.get_text() {
+        Ok(t) => Some(Previous::Text(t)),
+        Err(_) => clipboard.get_image().ok().map(|i| Previous::Image(i.to_owned_img())),
+    };
     clipboard.set().exclude_from_history().text(text)?;
-    if target.elevated || !platform::send_paste(target.is_terminal()) {
+    if target.elevated {
+        return Ok(Outcome::CopiedOnly);
+    }
+    // Setting the clipboard takes a moment; focus may have moved meanwhile.
+    if !platform::foreground().same_window(target) {
+        return Ok(Outcome::Moved);
+    }
+    if !platform::send_paste(target.is_terminal()) {
         return Ok(Outcome::CopiedOnly);
     }
     if let Some(previous) = previous {
@@ -80,7 +101,11 @@ pub fn paste(text: &str, target: &Target) -> anyhow::Result<Outcome> {
             thread::sleep(Duration::from_millis(500));
             if let Ok(mut clipboard) = Clipboard::new() {
                 if clipboard.get_text().ok().as_deref() == Some(ours.as_str()) {
-                    let _ = clipboard.set().exclude_from_history().text(previous);
+                    let restore = clipboard.set().exclude_from_history();
+                    let _ = match previous {
+                        Previous::Text(t) => restore.text(t),
+                        Previous::Image(i) => restore.image(i),
+                    };
                 }
             }
         });

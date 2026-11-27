@@ -47,6 +47,22 @@ const SILENT: f32 = 0.001;
 const STILL_WORKING_AFTER: Duration = Duration::from_secs(2);
 /// Upper bound on the automatic retry, connection included.
 const RETRY_BUDGET: Duration = Duration::from_secs(15);
+/// A silent hold this long points at the microphone, so Settings opens.
+const SILENT_HOLD_FOR_SETTINGS: Duration = Duration::from_secs(2);
+/// Hands-free warns with a tick this long before it pastes on its own.
+const CAP_WARNING: Duration = Duration::from_secs(20);
+
+/// One soft tick shortly before hands-free reaches its cap.
+fn warn_before_cap(ctx: &Ctx, id: u64) {
+    let shared = ctx.shared.clone();
+    tauri::async_runtime::spawn(async move {
+        sleep(HANDS_FREE_MAX - CAP_WARNING).await;
+        let still_recording = shared.recording.load(Ordering::SeqCst) == id && hotkey::ESC_ARMED.load(Ordering::Relaxed);
+        if still_recording && shared.finishing.load(Ordering::SeqCst) != id && shared.settings.read().unwrap().sounds {
+            sounds::stop();
+        }
+    });
+}
 
 pub enum Event {
     Key(Key),
@@ -68,6 +84,9 @@ pub struct Shared {
     recording: AtomicU64,
     /// The last problem only Settings can fix, shown there until it's dealt with.
     problem: Mutex<Option<Problem>>,
+    /// Id of the recording waiting on Gemini, or 0; Esc abandons it.
+    finishing: AtomicU64,
+    abandoned: AtomicU64,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -89,6 +108,8 @@ impl Shared {
             overlay_gen: AtomicU64::new(0),
             recording: AtomicU64::new(0),
             problem: Mutex::new(None),
+            finishing: AtomicU64::new(0),
+            abandoned: AtomicU64::new(0),
         }
     }
 
@@ -104,7 +125,7 @@ impl Shared {
         }
     }
 
-    fn set_problem(&self, area: &'static str, text: &str) {
+    pub fn set_problem(&self, area: &'static str, text: &str) {
         let fix = match (area, text.contains("blocking")) {
             ("mic", true) => Some("privacy"),
             ("mic", false) => Some("sound"),
@@ -249,6 +270,7 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                         sounds::start();
                     }
                     ctx.show("handsfree", None);
+                    warn_before_cap(&ctx, ctx.shared.recording.load(Ordering::SeqCst));
                 }
                 Phase::HandsFree(_) => {
                     ignore_next_up = true;
@@ -296,15 +318,32 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                 _ => {}
             },
             Event::Key(Key::Escape) | Event::Cancel => {
+                let sounds = ctx.shared.settings.read().unwrap().sounds;
                 if let Some(r) = rec.take() {
-                    if ctx.shared.settings.read().unwrap().sounds {
+                    if sounds {
                         sounds::cancel();
                     }
                     cancel(&ctx, r);
+                } else {
+                    // Still waiting on Gemini: drop that result.
+                    let waiting = ctx.shared.finishing.swap(0, Ordering::SeqCst);
+                    if waiting != 0 {
+                        ctx.shared.abandoned.store(waiting, Ordering::SeqCst);
+                        hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
+                        if sounds {
+                            sounds::cancel();
+                        }
+                        ctx.hide();
+                    }
                 }
                 phase = Phase::Idle;
             }
-            Event::Fail(message) => ctx.fail(message, 3000),
+            // Never over a recording in progress; it's logged either way.
+            Event::Fail(message) => {
+                if rec.is_none() {
+                    ctx.fail(message, 3000);
+                }
+            }
             Event::AudioError(message) => {
                 log_error(&anyhow::anyhow!("microphone: {message}"), Duration::ZERO, None);
                 let (flash, detail) = friendly_audio(&message);
@@ -416,18 +455,25 @@ fn cancel(ctx: &Ctx, rec: Recording) {
 }
 
 fn finish(ctx: &Ctx, rec: Recording) {
-    hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
     rec.levels.abort();
     // Gemini never ends a turn of pure silence, so catch a dead microphone here.
     if f32::from_bits(rec.peak.load(Ordering::Relaxed)) < SILENT {
+        hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
         ctx.audio.stop();
         let _ = rec.ctrl.send(stt::Ctrl::Cancel);
+        // A short silent hold is usually a change of mind; only a longer one
+        // points at the microphone.
+        if rec.started.elapsed() < SILENT_HOLD_FOR_SETTINGS {
+            return ctx.fail("No sound from the mic", 2000);
+        }
         return ctx.fail_in_settings(
             "mic",
             "No sound. Pick a mic in Settings",
             "No sound came from this microphone. Pick another one, or check that it isn't muted.",
         );
     }
+    // Esc stays armed while waiting, so a slow result can be dropped.
+    ctx.shared.finishing.store(rec.id, Ordering::SeqCst);
     let settings = ctx.shared.settings.read().unwrap().clone();
     if settings.sounds {
         sounds::stop();
@@ -475,6 +521,13 @@ fn finish(ctx: &Ctx, rec: Recording) {
         }
         let transcribed_ms = released.elapsed().as_millis();
         prewarm(shared.clone());
+        if shared.abandoned.load(Ordering::SeqCst) == rec.id {
+            return;
+        }
+        let _ = shared.finishing.compare_exchange(rec.id, 0, Ordering::SeqCst, Ordering::SeqCst);
+        if current(&shared) {
+            hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
+        }
 
         let ctx = Ctx { app, shared, audio };
         let visible = current(&ctx.shared);
@@ -482,22 +535,25 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
             Ok(Ok(None)) => return,
             _ if !visible => return,
-            Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that", 2000),
+            Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that. Try again", 2000),
             Ok(Err(e)) if e.to_string().contains("API key") => {
                 crate::set_tray_tooltip(&ctx.app, false);
                 return ctx.fail_in_settings(
                     "key",
-                    "Gemini rejected your API key",
+                    "Gemini rejected your key. See Settings",
                     "Gemini rejected this key during your last dictation. Paste a new one.",
                 );
             }
             Ok(Err(e)) => return ctx.fail(friendly(&e), 3000),
             Err(_) => return ctx.fail("Something went wrong. Try again", 2500),
         };
-        // A transcript means the key and the mic both work again.
-        ctx.shared.clear_problem("key");
-        if !rec.mic_lost {
-            ctx.shared.clear_problem("mic");
+        // A transcript from the newest dictation means the key and mic work again;
+        // an older one says nothing about a problem a newer one found.
+        if visible {
+            ctx.shared.clear_problem("key");
+            if !rec.mic_lost {
+                ctx.shared.clear_problem("mic");
+            }
         }
         let dict = ctx.shared.dict.current();
         let outcome = tokio::task::spawn_blocking(move || {
@@ -505,19 +561,19 @@ fn finish(ctx: &Ctx, rec: Recording) {
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
-            let moved = !paste::foreground().same_window(&target);
-            let outcome = if moved {
-                paste::copy(&text).map(|_| paste::Outcome::CopiedOnly)
+            // Dictate's own windows, such as the Settings key field, never get text.
+            let outcome = if target.own || !paste::foreground().same_window(&target) {
+                paste::copy(&text).map(|_| paste::Outcome::Moved)
             } else {
                 paste::paste(&text, &target)
             };
             // If the paste itself failed, the text should still end up somewhere.
             let outcome = outcome.or_else(|_| paste::copy(&text).map(|_| paste::Outcome::CopiedOnly));
-            (target, text, outcome, moved)
+            (target, text, outcome)
         })
         .await;
 
-        let Ok((target, text, outcome, moved)) = outcome else { return };
+        let Ok((target, text, outcome)) = outcome else { return };
         let total_ms = released.elapsed().as_millis();
         let words = text.split_whitespace().count();
         let count = if words == 1 { "1 word".to_string() } else { format!("{words} words") };
@@ -532,7 +588,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
             // Focus moved, so the shortcut for the original app may be wrong.
-            Ok(paste::Outcome::CopiedOnly) if moved => ctx.flash("Copied to clipboard", 3000),
+            Ok(paste::Outcome::Moved) => ctx.flash("Copied to clipboard", 3000),
             Ok(paste::Outcome::CopiedOnly) => ctx.flash(format!("Copied. Press {} to paste", target.paste_shortcut()), 3500),
             Err(_) => ctx.fail("Couldn't paste. Try again", 2500),
         }
@@ -639,7 +695,8 @@ fn add_selection(ctx: &Ctx) {
         if matches!(added, Ok(true)) {
             ctx.shared.invalidate_warm();
         }
-        if quiet {
+        // Checked again: the write takes a moment, and a dictation may have begun.
+        if quiet || ctx.shared.recording.load(Ordering::SeqCst) != started {
             return;
         }
         match added {

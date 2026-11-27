@@ -27,4 +27,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **Problems Settings can fix are shown there.** A rejected key or a microphone failure is remembered and shown in its Settings section, with a button to the system page that fixes it, until the key or microphone changes or a dictation succeeds. With a known-rejected key, Caps Lock opens Settings instead of recording.
 - **A quick tap is never transcribed.** A press under 250 ms is the first half of a double tap; if no second tap follows it is discarded silently, even if it caught a sound.
 - **Overlapping dictations paste in the order they finish.** Holding a slow result back to keep order would delay every paste behind it.
+- **The pill is compact in every state.** Hands-free is as wide as its content; the countdown reads "−0:14" so it is as wide as the timer and the stop button stays put.
+- **Text is optically centred.** Pill text is trimmed to cap height (`text-box`) so the letters, not the font's line box, sit in the middle.
+- **A failed long dictation is not kept.** After the one automatic retry fails, the audio is dropped; holding recordings for a later retry is a feature, not a fix.
 - **Paste checks the focused control, not the browser tab.** A change of tab inside the same browser window can't be detected from outside, so it still receives the text.

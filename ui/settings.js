@@ -21,9 +21,10 @@ let checkingKey = false;
 let micIds = "";
 let first = true;
 
-function setStatus(el, text, error = false) {
+function setStatus(el, text, error = false, ok = false) {
   el.textContent = text;
   el.classList.toggle("error", error);
+  el.classList.toggle("ok", ok && !error);
   el.hidden = !text;
 }
 
@@ -32,7 +33,7 @@ function renderKey() {
   const problem = view.problem?.area === "key" ? { text: view.problem.text, error: true } : null;
   const message = checkingKey ? { text: "Checking the key with Gemini…" } : (keyMessage ?? problem);
   const error = message?.error ?? false;
-  setStatus(keyStatus, message?.text ?? (view.has_key ? store : "Dictate needs a Gemini API key to transcribe."), error);
+  setStatus(keyStatus, message?.text ?? (view.has_key ? store : "Dictate needs a Gemini API key to transcribe."), error, Boolean(keyMessage && !error));
   keyInput.setAttribute("aria-invalid", String(error));
   keyInput.placeholder = view.has_key ? "Paste a new key to replace it" : "Paste key";
   saveKey.classList.toggle("primary", !view.has_key || error);
@@ -64,6 +65,7 @@ async function refresh() {
     : "Runs in the tray. Reopen it from Start or the tray.";
   renderKey();
   renderDictionary();
+  renderStartupProblem();
   await refreshMics(true);
   if (first) {
     first = false;
@@ -71,14 +73,32 @@ async function refresh() {
   }
 }
 
+function renderStartupProblem() {
+  if (view.problem?.area === "startup") setStatus(optionsStatus, view.problem.text, true);
+}
+
 // "Microphone (UGREEN Camera)" reads better as "UGREEN Camera".
 const micLabel = (name) => {
   const m = name?.match(/^[^()]+ \((.+)\)(.*)$/);
   return m ? `${m[1]}${m[2]}`.trim() : name;
 };
-// Very long names keep their start and their end, which is usually what differs.
-const fit = (label, max = 38) =>
-  label && label.length > max ? `${label.slice(0, max - 13).trimEnd()}…${label.slice(-12).trimStart()}` : label;
+// Very long names keep their start and their end, which is usually what
+// differs, and cut between words.
+const fit = (label, max = 38) => {
+  if (!label || label.length <= max) return label;
+  const words = label.split(" ");
+  let head = "";
+  let tail = "";
+  for (const w of words) {
+    if ((head + w).length > max - 14) break;
+    head += `${w} `;
+  }
+  for (const w of [...words].reverse()) {
+    if ((w + tail).length > 13) break;
+    tail = ` ${w}${tail}`;
+  }
+  return head && tail ? `${head.trimEnd()} …${tail}` : `${label.slice(0, max - 13).trimEnd()}…${label.slice(-12)}`;
+};
 
 const micFix = $("micFix");
 
@@ -108,7 +128,12 @@ async function refreshMics(force = false) {
   }
   mic.disabled = false;
   const options = [["", fallback ? `System default (${fit(micLabel(fallback), 24)})` : "System default", fallback]];
-  for (const d of devices) options.push([d.id, fit(micLabel(d.name)), d.name]);
+  const short = devices.map((d) => fit(micLabel(d.name)));
+  // Two devices must never look alike: where shortening makes them equal, show the whole name.
+  devices.forEach((d, i) => {
+    const clash = short.filter((s) => s === short[i]).length > 1;
+    options.push([d.id, clash ? micLabel(d.name) : short[i], d.name]);
+  });
   const missing = chosen && !devices.some((d) => d.id === chosen);
   if (missing) options.push([chosen, `${fit(micLabel(wanted.microphone_name), 26) ?? "Chosen mic"} (unplugged)`, wanted.microphone_name]);
   mic.replaceChildren(
@@ -128,24 +153,33 @@ function describeMic(problem = "", fallback = null) {
   mic.title = full || selected?.label || "";
   let text = "";
   if (fallback !== null) text = `Using ${micLabel(fallback) ?? "the system default"} until it's plugged back in.`;
-  else if (full && micLabel(full) !== selected.label.replace(/^System default \((.*)\)$/, "$1")) text = full;
+  else if (full && micLabel(full) !== selected.label.replace(/^System default \((.*)\)$/, "$1")) text = micLabel(full);
   setStatus(micStatus, problem || text, Boolean(problem));
   renderMicFix();
 }
 
 let saving = Promise.resolve();
+// Each field's edit count, so a failed save only undoes edits nothing has replaced.
+const revision = {};
+// Fields whose last save failed; their error stays until they save.
+const failed = new Set();
 
-// Queues a save of the current `wanted`. If it fails, only the fields this change
-// touched go back to their saved values; later changes are kept.
+// Queues a save of the current `wanted`. If it fails, each field this change
+// touched goes back to its saved value unless the user has changed it since.
 function save(fields, onError) {
+  const sent = Object.fromEntries(fields.map((f) => [f, revision[f]]));
   saving = saving.then(async () => {
     const next = { ...wanted };
     try {
       await invoke("save_settings", { settings: next });
       confirmed = next;
+      for (const f of fields) failed.delete(f);
       return true;
     } catch (e) {
-      for (const f of fields) wanted[f] = confirmed[f];
+      for (const f of fields) {
+        if (revision[f] === sent[f]) wanted[f] = confirmed[f];
+        failed.add(f);
+      }
       renderToggles();
       onError(String(e));
       return false;
@@ -154,29 +188,39 @@ function save(fields, onError) {
   return saving;
 }
 
+function edit(field, value) {
+  wanted[field] = value;
+  revision[field] = (revision[field] ?? 0) + 1;
+}
+
 for (const t of toggles) {
   t.addEventListener("change", () => {
     const field = t.dataset.setting;
-    wanted[field] = t.checked;
-    save([field], (message) => setStatus(optionsStatus, message, true)).then((ok) => ok && setStatus(optionsStatus, ""));
+    edit(field, t.checked);
+    save([field], (message) => setStatus(optionsStatus, message, true)).then((ok) => {
+      const stillFailing = toggles.some((x) => failed.has(x.dataset.setting));
+      if (ok && !stillFailing) setStatus(optionsStatus, "");
+    });
   });
 }
 
+const micError = $("micError");
+
 mic.addEventListener("change", () => {
   const option = mic.selectedOptions[0];
-  wanted.microphone = mic.value || null;
-  wanted.microphone_name = mic.value ? option.dataset.full || option.label : null;
+  edit("microphone", mic.value || null);
+  edit("microphone_name", mic.value ? option.dataset.full || option.label : null);
   save(["microphone", "microphone_name"], () => {}).then(async (ok) => {
     if (ok && view.problem?.area === "mic") view.problem = null;
     await refreshMics(true);
-    if (!ok) setStatus(micStatus, "Couldn't switch microphones. Try again", true);
+    setStatus(micError, ok ? "" : "Couldn't switch microphones. Try again", !ok);
   });
 });
 
 micFix.addEventListener("click", () =>
-  invoke("open_system_settings", { page: micFix.dataset.page }).catch(() =>
-    setStatus(micStatus, "Couldn't open system settings", true),
-  ),
+  invoke("open_system_settings", { page: micFix.dataset.page })
+    .then(() => setStatus(micError, ""))
+    .catch(() => setStatus(micError, "Couldn't open system settings", true)),
 );
 
 keyInput.addEventListener("input", () => {
@@ -187,6 +231,8 @@ keyInput.addEventListener("input", () => {
 async function submitKey() {
   const submitted = keyInput.value;
   if (!submitted.trim() || checkingKey) return;
+  // Save disables itself while checking; keep focus in the key form, not the page.
+  if (document.activeElement === saveKey) keyInput.focus();
   checkingKey = true;
   renderKey();
   try {
@@ -199,7 +245,8 @@ async function submitKey() {
   }
   checkingKey = false;
   renderKey();
-  keyInput.focus();
+  // Only pull focus back if the user hasn't moved on.
+  if (document.activeElement === document.body) keyInput.focus();
 }
 
 saveKey.addEventListener("click", submitKey);
@@ -229,8 +276,10 @@ setInterval(async () => {
   view = { ...view, ...next, settings: view.settings };
   renderDictionary();
   if (problemChanged) {
-    keyMessage = null;
+    // A new key problem replaces an old success line; other sections' problems leave it.
+    if (next.problem?.area === "key") keyMessage = null;
     renderKey();
+    renderStartupProblem();
   }
   await refreshMics(problemChanged);
 }, 5000);
@@ -244,7 +293,7 @@ function fitWindow() {
   const height = Math.ceil(document.body.getBoundingClientRect().height);
   if (Math.abs(height - fitted) > 1) {
     fitted = height;
-    invoke("fit_settings", { height, viewport: window.innerHeight });
+    invoke("fit_settings", { height, ratio: window.devicePixelRatio });
   }
 }
 new ResizeObserver(fitWindow).observe(document.body);

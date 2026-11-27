@@ -130,6 +130,6 @@ pub fn foreground() -> Target {
             elevated = !we_are_elevated && token_elevated(process).unwrap_or(true);
             let _ = CloseHandle(process);
         }
-        Target { app, window: focus.0 as usize, elevated }
+        Target { app, window: focus.0 as usize, elevated, own: pid == std::process::id() }
     }
 }

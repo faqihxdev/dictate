@@ -49,7 +49,8 @@ function frame(now) {
       lastSecond = s;
       const left = HANDS_FREE_MAX_S - s;
       const ending = left <= WARN_S;
-      const text = ending ? `${Math.max(0, left)}s left` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+      const text = ending ? `−${clock(Math.max(0, left))}` : clock(s);
       if (ending !== timer.classList.contains("ending")) {
         resize(() => {
           timer.classList.toggle("ending", ending);
@@ -98,7 +99,7 @@ function checkSilence(now) {
   if (silent !== pill.classList.contains("silent")) {
     resize(() => {
       pill.classList.toggle("silent", silent);
-      msg.replaceChildren(...renderText(silent ? "No sound from the mic" : ""));
+      msg.replaceChildren(...renderText(silent ? "No mic signal" : ""));
       pill.dataset.tone = silent ? "error" : "";
     });
     if (silent) live.textContent = "No sound from the microphone";
@@ -130,7 +131,24 @@ function animate(on) {
   }
 }
 
-function setState({ state, text, tone }) {
+let fading = 0;
+
+// Hiding fades the pill out briefly; anything shown meanwhile cancels the fade.
+function setState(view) {
+  clearTimeout(fading);
+  pill.classList.remove("out");
+  if (view.state === "hidden" && !pill.hidden && !reduceMotion.matches) {
+    pill.classList.add("out");
+    fading = setTimeout(() => {
+      pill.classList.remove("out");
+      apply(view);
+    }, 100);
+    return;
+  }
+  apply(view);
+}
+
+function apply({ state, text, tone }) {
   const previous = pill.dataset.state;
   const wasHidden = pill.hidden;
   resize(() => {
@@ -161,6 +179,14 @@ function setState({ state, text, tone }) {
   }
   animate(state === "listening" || state === "handsfree");
 }
+
+// Windows text scaling makes the page's pixels larger than the display scale
+// alone; the app grows the window to match, so the pill keeps its layout.
+function reportScale() {
+  invoke("overlay_scale", { ratio: window.devicePixelRatio });
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", reportScale, { once: true });
+}
+reportScale();
 
 listen("overlay", (e) => setState(e.payload));
 listen("level", (e) => { level = e.payload; });
