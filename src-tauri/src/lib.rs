@@ -36,12 +36,16 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 pub fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.unminimize();
+        let _ = w.show();
         let _ = w.set_focus();
         return;
     }
+    SETTINGS_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Hidden until the page reports its height through fit_settings.
     let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Dictate")
-        .inner_size(360.0, 650.0)
+        .inner_size(360.0, 700.0)
+        .visible(false)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -51,8 +55,38 @@ pub fn show_settings(app: &AppHandle) {
     #[cfg(windows)]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
     if let Ok(w) = builder.build() {
+        // Shown anyway if the page never reports its height.
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            reveal(&w);
+        });
+    }
+}
+
+/// Whether the current Settings window has been shown since it was created.
+static SETTINGS_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn reveal(w: &tauri::WebviewWindow) {
+    if !SETTINGS_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let _ = w.center();
+        let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// Sizes Settings to its content, capped to the screen, then shows it.
+#[tauri::command]
+fn fit_settings(app: AppHandle, height: f64) {
+    let Some(w) = app.get_webview_window("settings") else { return };
+    let screen = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.work_area().size.height as f64 / m.scale_factor())
+        .unwrap_or(800.0);
+    let height = height.clamp(200.0, screen - 80.0);
+    let _ = w.set_size(tauri::LogicalSize::new(360.0, height));
+    reveal(&w);
 }
 
 fn open_dictionary_file(state: &AppState) -> Result<(), String> {
@@ -71,13 +105,49 @@ fn open_dictionary_file(state: &AppState) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn apply_autostart(app: &AppHandle, enabled: bool) {
+fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     let launcher = app.autolaunch();
     let current = launcher.is_enabled().unwrap_or(false);
-    if enabled && !current {
-        let _ = launcher.enable();
+    let result = if enabled && !current {
+        launcher.enable()
     } else if !enabled && current {
-        let _ = launcher.disable();
+        launcher.disable()
+    } else {
+        Ok(())
+    };
+    result.map_err(|_| "Couldn't change the startup setting".to_string())
+}
+
+const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
+
+fn tray_tooltip(has_key: bool) -> &'static str {
+    if has_key {
+        "Dictate: hold Caps Lock to talk"
+    } else {
+        "Dictate: add your Gemini key in Settings"
+    }
+}
+
+enum KeyCheck {
+    Works,
+    Rejected,
+    Unknown,
+}
+
+/// One cheap authenticated request, so a wrong key shows up now and not mid-dictation.
+fn check_key(key: &str) -> KeyCheck {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(6)))
+        .build()
+        .into();
+    match agent
+        .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
+        .header("x-goog-api-key", key)
+        .call()
+    {
+        Ok(_) => KeyCheck::Works,
+        Err(ureq::Error::StatusCode(400 | 401 | 403)) => KeyCheck::Rejected,
+        Err(_) => KeyCheck::Unknown,
     }
 }
 
@@ -91,9 +161,14 @@ struct SettingsView {
 }
 
 #[tauri::command]
-fn get_settings(state: State<AppState>) -> SettingsView {
+fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
+    let mut settings = state.shared.settings.read().unwrap().clone();
+    // Show what Windows or macOS will actually do at sign-in.
+    if let Ok(enabled) = app.autolaunch().is_enabled() {
+        settings.launch_at_login = enabled;
+    }
     SettingsView {
-        settings: state.shared.settings.read().unwrap().clone(),
+        settings,
         has_key: state.shared.key.read().unwrap().is_some(),
         dictionary_terms: state.shared.dict.current().terms.len(),
         sync: sync::status(),
@@ -103,8 +178,8 @@ fn get_settings(state: State<AppState>) -> SettingsView {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
-    settings::save(&settings).map_err(|e| e.to_string())?;
-    apply_autostart(&app, settings.launch_at_login);
+    apply_autostart(&app, settings.launch_at_login)?;
+    settings::save(&settings).map_err(|_| "Couldn't save settings".to_string())?;
     if state.shared.settings.read().unwrap().microphone != settings.microphone {
         state.audio.use_device(settings.microphone.clone());
     }
@@ -113,16 +188,45 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     Ok(())
 }
 
+/// Checks the key with Gemini, then saves it. Returns the line to show under the field.
 #[tauri::command]
-fn set_api_key(state: State<AppState>, key: String) -> Result<(), String> {
+async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> Result<String, String> {
     let key = key.trim().to_string();
-    if key.len() < 20 {
+    if key.len() < 20 || key.contains(char::is_whitespace) {
         return Err("That doesn't look like a Gemini API key".into());
     }
-    settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|e| e.to_string())?;
+    let check = {
+        let key = key.clone();
+        tauri::async_runtime::spawn_blocking(move || check_key(&key)).await.map_err(|e| e.to_string())?
+    };
+    let message = match check {
+        KeyCheck::Rejected => return Err("Gemini rejected this key. Check it and paste it again".into()),
+        KeyCheck::Works => "Key works. Hold Caps Lock to talk",
+        KeyCheck::Unknown => "Saved. Couldn't check it with Gemini right now",
+    };
+    settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|_| "Couldn't save the key".to_string())?;
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
-    Ok(())
+    if let Some(tray) = app.tray_by_id("dictate") {
+        let _ = tray.set_tooltip(Some(tray_tooltip(true)));
+    }
+    Ok(message.into())
+}
+
+#[tauri::command]
+fn open_key_page() -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.arg(KEY_PAGE).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_settings(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.close();
+    }
 }
 
 #[tauri::command]
@@ -223,6 +327,9 @@ pub fn run() {
             get_settings,
             save_settings,
             set_api_key,
+            open_key_page,
+            close_settings,
+            fit_settings,
             list_microphones,
             open_dictionary,
             overlay_action
@@ -251,7 +358,7 @@ pub fn run() {
             tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio.clone(), rx));
             sync::start(shared.clone());
             app.manage(AppState { shared, events, audio });
-            apply_autostart(&handle, saved.launch_at_login);
+            let _ = apply_autostart(&handle, saved.launch_at_login);
 
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
@@ -267,7 +374,7 @@ pub fn run() {
                 .icon(tauri::include_image!("icons/tray.png"))
                 .icon_as_template(true)
                 .show_menu_on_left_click(true);
-            tray.tooltip("Dictate · hold Caps Lock to talk")
+            tray.tooltip(tray_tooltip(has_key))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "settings" => show_settings(app),

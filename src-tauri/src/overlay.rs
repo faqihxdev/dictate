@@ -7,7 +7,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 const WIDTH: f64 = 280.0;
 const HEIGHT: f64 = 56.0;
-const MARGIN_BOTTOM: f64 = 20.0;
+/// The pill sits 14 px above the window's bottom edge to leave room for its shadow.
+const MARGIN_BOTTOM: f64 = 12.0;
 
 #[derive(Clone, Serialize)]
 pub struct View {

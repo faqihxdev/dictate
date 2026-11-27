@@ -1,0 +1,23 @@
+# Dictate design notes
+
+2026-11-27
+
+## Target feel
+
+Quiet and nearly invisible: a small black pill that appears while you talk and disappears after the paste, and a compact Settings window you rarely open. Monochrome only: black, white and greys. It should feel like part of the operating system, not an app asking for attention.
+
+The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBook Air. Speed and staying out of the way matter more than discoverability.
+
+## Settled decisions
+
+- **Monochrome.** No accent colour. State is shown by shape, motion and text, not hue.
+- **The overlay never takes focus.** Text must paste into the app the user was in. Its buttons appear only in hands-free mode, where the mouse is free.
+- **Overlay position.** Bottom centre of the main screen, in a 280×56 transparent window.
+- **Fixed hotkeys.** Caps Lock based, with no rebinding UI. Settings lists them for reference.
+- **Settings is one small window**, created on demand and destroyed on close, so only the overlay stays in memory. It takes its content's height, so it never scrolls.
+- **Messages fit the pill.** Every flash is one short sentence with a next step, about 36 characters at most. Dictionary terms are shortened in messages. Errors that only Settings can fix open Settings.
+- **Failures are audible.** A falling double tick plays with every error message when Sounds is on.
+- **The level meter keeps moving under reduced motion.** It is the only sign the microphone hears you, so it isn't decoration.
+- **The start tick plays at once**, before the microphone has opened. Starting feels instant; if the microphone then fails, the error tick and message follow.
+- **A dropped connection is retried once, automatically**, with the recorded audio. There is no "retry last dictation" command to learn.
+- **The Windows tray uses the app icon**, which is already black and white.

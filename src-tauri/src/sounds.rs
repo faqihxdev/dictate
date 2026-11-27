@@ -1,12 +1,12 @@
-//! Two very quiet ticks, synthesised once and played from memory.
+//! Very quiet ticks, synthesised once and played from memory: a high one on
+//! start, a lower one on stop, and a falling pair when something fails.
 
 use std::sync::OnceLock;
 
 const RATE: u32 = 44_100;
 
-fn tick(freq: f32, ms: u32, volume: f32) -> Vec<u8> {
+fn tone(pcm: &mut Vec<u8>, freq: f32, ms: u32, volume: f32) {
     let n = RATE * ms / 1000;
-    let mut pcm = Vec::with_capacity(n as usize * 2);
     for i in 0..n {
         let t = i as f32 / RATE as f32;
         let attack = (i as f32 / (RATE as f32 * 0.002)).min(1.0);
@@ -14,6 +14,15 @@ fn tick(freq: f32, ms: u32, volume: f32) -> Vec<u8> {
         let s = (2.0 * std::f32::consts::PI * freq * t).sin() * attack * decay * volume;
         pcm.extend_from_slice(&((s * 32767.0) as i16).to_le_bytes());
     }
+}
+
+fn tick(freq: f32, ms: u32, volume: f32) -> Vec<u8> {
+    let mut pcm = Vec::new();
+    tone(&mut pcm, freq, ms, volume);
+    wav(pcm)
+}
+
+fn wav(pcm: Vec<u8>) -> Vec<u8> {
     let mut wav = Vec::with_capacity(44 + pcm.len());
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
@@ -81,6 +90,19 @@ mod platform {
 
 static START: OnceLock<platform::Sound> = OnceLock::new();
 static STOP: OnceLock<platform::Sound> = OnceLock::new();
+static ERROR: OnceLock<platform::Sound> = OnceLock::new();
+
+pub fn error() {
+    ERROR
+        .get_or_init(|| {
+            let mut pcm = Vec::new();
+            tone(&mut pcm, 660.0, 45, 0.10);
+            tone(&mut pcm, 0.0, 40, 0.0);
+            tone(&mut pcm, 495.0, 60, 0.10);
+            platform::Sound::new(wav(pcm))
+        })
+        .play();
+}
 
 pub fn start() {
     START.get_or_init(|| platform::Sound::new(tick(1320.0, 45, 0.10))).play();

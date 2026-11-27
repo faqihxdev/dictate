@@ -58,6 +58,8 @@ pub struct Shared {
     pub key: RwLock<Option<String>>,
     warm: Mutex<Option<(Instant, stt::Ws)>>,
     overlay_gen: AtomicU64,
+    /// Id of the newest recording, so a slow one never touches the next.
+    recording: AtomicU64,
 }
 
 impl Shared {
@@ -68,6 +70,7 @@ impl Shared {
             key: RwLock::new(key),
             warm: Mutex::new(None),
             overlay_gen: AtomicU64::new(0),
+            recording: AtomicU64::new(0),
         }
     }
 
@@ -101,6 +104,10 @@ struct Recording {
     warm_age: Option<Duration>,
     /// Loudest level seen, as f32 bits.
     peak: Arc<AtomicU32>,
+    id: u64,
+    /// Everything recorded, so a dropped connection can be retried.
+    tape: Arc<Mutex<Vec<i16>>>,
+    cfg: stt::Config,
 }
 
 struct Ctx {
@@ -119,6 +126,14 @@ impl Ctx {
     fn flash(&self, text: impl Into<String>, ms: u64) {
         let generation = self.show("info", Some(text.into()));
         hide_later(self.app.clone(), self.shared.clone(), generation, ms);
+    }
+
+    /// A flash for something that went wrong, with the error tick.
+    fn fail(&self, text: impl Into<String>, ms: u64) {
+        if self.shared.settings.read().unwrap().sounds {
+            sounds::error();
+        }
+        self.flash(text, ms);
     }
 
     fn hide(&self) {
@@ -225,7 +240,9 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     cancel(&ctx, r);
                     phase = Phase::Idle;
                 }
-                ctx.flash(message, 2500);
+                log_error(&anyhow::anyhow!("microphone: {message}"), Duration::ZERO, None);
+                ctx.fail(friendly_audio(&message), 3500);
+                crate::show_settings(&ctx.app);
             }
             Event::Key(Key::AddSelection) => {
                 if matches!(phase, Phase::Idle) {
@@ -238,7 +255,7 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
 
 fn begin(ctx: &Ctx) -> Option<Recording> {
     let Some(cfg) = ctx.shared.config() else {
-        ctx.flash("Add your Gemini key in Settings", 2500);
+        ctx.fail("Add your Gemini key in Settings", 2500);
         crate::show_settings(&ctx.app);
         return None;
     };
@@ -246,14 +263,26 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         sounds::start();
     }
     hotkey::ESC_ARMED.store(true, Ordering::Relaxed);
+    let id = ctx.shared.recording.fetch_add(1, Ordering::SeqCst) + 1;
     ctx.show("listening", None);
 
+    // The microphone feeds a tape as well as the session, for a retry.
+    let (mic_tx, mut mic_rx) = unbounded_channel::<Vec<i16>>();
     let (audio_tx, audio_rx) = unbounded_channel();
-    ctx.audio.start(audio_tx);
+    let tape = Arc::new(Mutex::new(Vec::new()));
+    let tape_writer = tape.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(chunk) = mic_rx.recv().await {
+            tape_writer.lock().unwrap().extend_from_slice(&chunk);
+            let _ = audio_tx.send(chunk);
+        }
+    });
+    ctx.audio.start(mic_tx);
 
     let warm = ctx.shared.warm.lock().unwrap().take().filter(|(at, _)| at.elapsed() < WARM_TTL);
     let warm_age = warm.as_ref().map(|(at, _)| at.elapsed());
     let smart = cfg.smart;
+    let retry_cfg = cfg.clone();
     let conn = async move {
         match warm {
             Some((_, ws)) => Ok(ws),
@@ -285,6 +314,9 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         started: Instant::now(),
         warm_age,
         peak,
+        id,
+        tape,
+        cfg: retry_cfg,
     })
 }
 
@@ -303,7 +335,8 @@ fn finish(ctx: &Ctx, rec: Recording) {
     if f32::from_bits(rec.peak.load(Ordering::Relaxed)) < SILENT {
         ctx.audio.stop();
         let _ = rec.ctrl.send(stt::Ctrl::Cancel);
-        return ctx.flash("No sound from the mic · pick one in Settings", 3500);
+        ctx.fail("No sound. Pick a mic in Settings", 3500);
+        return crate::show_settings(&ctx.app);
     }
     let settings = ctx.shared.settings.read().unwrap().clone();
     if settings.sounds {
@@ -312,35 +345,58 @@ fn finish(ctx: &Ctx, rec: Recording) {
     ctx.show("finishing", None);
     let released = Instant::now();
     let spoken = rec.started.elapsed();
+    // Text goes to the app the user released in, never one they switched to since.
+    let target = paste::foreground();
     let (app, shared, audio) = (ctx.app.clone(), ctx.shared.clone(), ctx.audio.clone());
 
     tauri::async_runtime::spawn(async move {
+        let current = |shared: &Shared| shared.recording.load(Ordering::SeqCst) == rec.id;
         sleep(TAIL).await;
-        audio.stop();
+        if current(&shared) {
+            audio.stop();
+        }
         let _ = rec.ctrl.send(stt::Ctrl::Finish);
-        let result = rec.session.await;
+        let mut result = rec.session.await;
+        if let Ok(Err(e)) = &result {
+            log_error(e, spoken, rec.warm_age);
+            if retryable(e) {
+                let samples = rec.tape.lock().unwrap().clone();
+                result = Ok(retry(rec.cfg.clone(), samples).await);
+                if let Ok(Err(e)) = &result {
+                    log_error(e, spoken, None);
+                }
+            }
+        }
         let transcribed_ms = released.elapsed().as_millis();
         prewarm(shared.clone());
 
         let ctx = Ctx { app, shared, audio };
+        let visible = current(&ctx.shared);
         let text = match result {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
-            Ok(Ok(Some(_))) => return ctx.flash("Didn't catch that", 1200),
             Ok(Ok(None)) => return,
+            _ if !visible => return,
+            Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that", 1500),
             Ok(Err(e)) => {
-                log_error(&e, spoken, rec.warm_age);
-                return ctx.flash(friendly(&e), 3000);
+                ctx.fail(friendly(&e), 3000);
+                if e.to_string().contains("API key") {
+                    crate::show_settings(&ctx.app);
+                }
+                return;
             }
-            Err(_) => return ctx.flash("Something went wrong", 2000),
+            Err(_) => return ctx.fail("Something went wrong. Try again", 2500),
         };
         let dict = ctx.shared.dict.current();
         let outcome = tokio::task::spawn_blocking(move || {
-            let target = paste::foreground();
             let mut text = dict.apply(&text);
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
-            let outcome = paste::paste(&text, &target);
+            let outcome = if paste::foreground().app == target.app {
+                paste::paste(&text, &target)
+            } else {
+                paste::copy(&text).map(|_| paste::Outcome::CopiedOnly)
+            };
             (target, text, outcome)
         })
         .await;
@@ -348,16 +404,38 @@ fn finish(ctx: &Ctx, rec: Recording) {
         let Ok((target, text, outcome)) = outcome else { return };
         let total_ms = released.elapsed().as_millis();
         let words = text.split_whitespace().count();
+        let visible = current(&ctx.shared);
         match outcome {
-            Ok(paste::Outcome::Pasted) => {
-                let generation = ctx.show("done", Some(format!("{words} words")));
+            Ok(paste::Outcome::Pasted) if visible => {
+                let label = if words == 1 { "1 word".into() } else { format!("{words} words") };
+                let generation = ctx.show("done", Some(label));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
-            Ok(paste::Outcome::CopiedOnly) => ctx.flash("Copied · press Ctrl+V to paste", 2500),
-            Err(_) => ctx.flash("Couldn't paste", 2000),
+            Ok(paste::Outcome::Pasted) => {}
+            Ok(paste::Outcome::CopiedOnly) => {
+                ctx.fail(format!("Copied. Press {} to paste", paste::MANUAL_PASTE), 3000)
+            }
+            Err(_) => ctx.fail("Couldn't paste. Try again", 2500),
         }
         log_history(&target.app, spoken, transcribed_ms, total_ms, &text);
     });
+}
+
+/// Errors where a fresh connection is likely to work.
+fn retryable(e: &anyhow::Error) -> bool {
+    let text = e.to_string();
+    !text.contains("API key") && !text.contains("too long") && !text.contains("Gemini error")
+}
+
+/// Sends the whole recording again over a new connection.
+async fn retry(cfg: stt::Config, samples: Vec<i16>) -> anyhow::Result<Option<String>> {
+    let smart = cfg.smart;
+    let (audio_tx, audio_rx) = unbounded_channel();
+    let (ctrl_tx, ctrl_rx) = unbounded_channel();
+    let _ = audio_tx.send(samples);
+    drop(audio_tx);
+    let _ = ctrl_tx.send(stt::Ctrl::Finish);
+    stt::run_session(stt::connect(cfg), audio_rx, ctrl_rx, smart).await
 }
 
 fn prewarm(shared: Arc<Shared>) {
@@ -372,15 +450,40 @@ fn prewarm(shared: Arc<Shared>) {
 fn friendly(e: &anyhow::Error) -> String {
     let text = e.to_string();
     if text.contains("API key") {
-        "Gemini rejected the API key".into()
-    } else if text.contains("closed the connection") {
-        "Gemini dropped the connection. Try again".into()
-    } else if text.contains("dns") || text.contains("connect") || text.contains("os error") {
-        "Can't reach Gemini. Check your connection".into()
+        "Gemini rejected your API key".into()
     } else if text.contains("too long") {
         "Gemini took too long. Try again".into()
+    } else if text.contains("closed the connection") {
+        "Connection dropped. Try again".into()
+    } else if text.contains("dns") || text.contains("connect") || text.contains("os error") {
+        "Can't reach Gemini. Check internet".into()
     } else {
         "Transcription failed. Try again".into()
+    }
+}
+
+/// The microphone's own errors are technical; say what to do instead.
+fn friendly_audio(message: &str) -> String {
+    let lower = message.to_lowercase();
+    let system = if cfg!(target_os = "macos") { "macOS" } else { "Windows" };
+    if lower.contains("no microphone") {
+        "No microphone found. Plug one in".into()
+    } else if lower.contains("denied") || lower.contains("0x80070005") || lower.contains("permission") {
+        format!("Mic blocked. Check {system} privacy")
+    } else if lower.contains("no longer available") || lower.contains("not available") {
+        "Mic disconnected. Check Settings".into()
+    } else {
+        "Can't open the mic. Check Settings".into()
+    }
+}
+
+/// Keeps a dictionary term short enough for the overlay.
+fn short_term(term: &str) -> String {
+    const MAX: usize = 22;
+    if term.chars().count() <= MAX {
+        term.to_string()
+    } else {
+        format!("{}…", term.chars().take(MAX - 1).collect::<String>().trim_end())
     }
 }
 
@@ -390,22 +493,22 @@ fn add_selection(ctx: &Ctx) {
         let selection = tokio::task::spawn_blocking(paste::read_selection).await.ok().flatten();
         let ctx = Ctx { app, shared, audio };
         let Some(raw) = selection else {
-            return ctx.flash("Select a word first", 1400);
+            return ctx.fail("Select a word first", 1600);
         };
         let term = raw
             .trim()
             .trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')'))
             .to_string();
         if term.is_empty() || term.contains('\n') || term.chars().count() > 60 || term.split_whitespace().count() > 5 {
-            return ctx.flash("Select a short word or name", 1600);
+            return ctx.fail("Select a short word or name", 1800);
         }
         match ctx.shared.dict.add_term(&term) {
             Ok(true) => {
                 ctx.shared.invalidate_warm();
-                ctx.flash(format!("Added “{term}”"), 1400);
+                ctx.flash(format!("Added “{}”", short_term(&term)), 1600);
             }
-            Ok(false) => ctx.flash(format!("“{term}” is already in your dictionary"), 1600),
-            Err(_) => ctx.flash("Couldn't save the dictionary", 2000),
+            Ok(false) => ctx.flash("Already in your dictionary", 1600),
+            Err(_) => ctx.fail("Couldn't save the dictionary", 2500),
         }
     });
 }

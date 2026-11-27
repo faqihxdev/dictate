@@ -36,12 +36,15 @@ extern "C" {
 }
 
 /// Posts Cmd + key with only Command set, so a held Ctrl doesn't change the shortcut.
-fn command(keycode: u16) {
+/// Returns false when the key events couldn't be created.
+fn command(keycode: u16) -> bool {
+    let mut sent = true;
     unsafe {
         let source = CGEventSourceCreate(HID_SYSTEM_STATE);
         for down in [true, false] {
             let event = CGEventCreateKeyboardEvent(source, keycode, down);
             if event.is_null() {
+                sent = false;
                 continue;
             }
             CGEventSetFlags(event, FLAG_COMMAND);
@@ -52,10 +55,11 @@ fn command(keycode: u16) {
             CFRelease(source);
         }
     }
+    sent
 }
 
-pub fn send_paste(_terminal: bool) {
-    command(KEY_V);
+pub fn send_paste(_terminal: bool) -> bool {
+    command(KEY_V)
 }
 
 pub fn send_copy() {

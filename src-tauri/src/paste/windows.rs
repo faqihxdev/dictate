@@ -53,25 +53,26 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     }
 }
 
-fn chord(mods: &[VIRTUAL_KEY], vk: VIRTUAL_KEY) {
+/// Returns false when Windows blocked the input, for example while UAC or the
+/// lock screen is up.
+fn chord(mods: &[VIRTUAL_KEY], vk: VIRTUAL_KEY) -> bool {
     let mut inputs: Vec<INPUT> = mods.iter().map(|&m| key(m, false)).collect();
     inputs.push(key(vk, false));
     inputs.push(key(vk, true));
     inputs.extend(mods.iter().rev().map(|&m| key(m, true)));
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
 }
 
 pub fn tap(vk: VIRTUAL_KEY) {
     chord(&[], vk);
 }
 
-pub fn send_paste(terminal: bool) {
+pub fn send_paste(terminal: bool) -> bool {
     if terminal {
-        chord(&[VK_CONTROL, VK_SHIFT], VK_V);
+        chord(&[VK_CONTROL, VK_SHIFT], VK_V)
     } else {
-        chord(&[VK_CONTROL], VK_V);
+        chord(&[VK_CONTROL], VK_V)
     }
 }
 

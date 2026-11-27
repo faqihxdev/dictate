@@ -3,10 +3,21 @@ const { invoke } = window.__TAURI__.core;
 
 const BAR_COUNT = 18;
 const SHIFT_MS = 45;
+// Matches HANDS_FREE_MAX in controller.rs.
+const HANDS_FREE_MAX_S = 590;
+const WARN_S = 20;
 const pill = document.getElementById("pill");
 const barsEl = document.getElementById("bars");
 const timer = document.getElementById("timer");
 const msg = document.getElementById("msg");
+const live = document.getElementById("live");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+const SPOKEN = {
+  listening: "Recording",
+  handsfree: "Recording hands-free",
+  finishing: "Transcribing",
+};
 
 const bars = Array.from({ length: BAR_COUNT }, () => barsEl.appendChild(document.createElement("i")));
 const history = new Array(BAR_COUNT).fill(0);
@@ -35,9 +46,28 @@ function frame(now) {
     const s = Math.floor((now - handsFreeStart) / 1000);
     if (s !== lastSecond) {
       lastSecond = s;
-      timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      const left = HANDS_FREE_MAX_S - s;
+      const ending = left <= WARN_S;
+      timer.textContent = ending ? `${Math.max(0, left)}s left` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      if (ending !== timer.classList.contains("ending")) {
+        timer.classList.toggle("ending", ending);
+        if (ending) live.textContent = `${WARN_S} seconds left, then it pastes`;
+        fitWidth();
+      }
     }
   }
+}
+
+// Eases the pill between its natural widths instead of snapping.
+function fitWidth(wasHidden = false) {
+  const from = pill.getBoundingClientRect().width;
+  pill.style.width = "";
+  if (wasHidden || reduceMotion.matches || pill.hidden) return;
+  const to = pill.getBoundingClientRect().width;
+  if (Math.abs(to - from) < 1) return;
+  pill.style.width = `${from}px`;
+  pill.getBoundingClientRect();
+  pill.style.width = `${to}px`;
 }
 
 function animate(on) {
@@ -51,9 +81,19 @@ function animate(on) {
 
 function setState({ state, text }) {
   const previous = pill.dataset.state;
+  const wasHidden = pill.hidden;
   pill.dataset.state = state;
   pill.hidden = state === "hidden";
   msg.textContent = text || "";
+  msg.title = text || "";
+  if (state !== "hidden") {
+    live.textContent = state === "done" ? `Pasted, ${text}` : SPOKEN[state] ?? text ?? "";
+  }
+  if (state === "handsfree" && previous !== "handsfree") {
+    timer.classList.remove("ending");
+    timer.textContent = "0:00";
+  }
+  fitWidth(wasHidden);
   if (state === "listening" && previous !== "handsfree") {
     history.fill(0);
     level = smoothed = 0;

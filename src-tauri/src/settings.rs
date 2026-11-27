@@ -10,6 +10,8 @@ pub struct Settings {
     pub launch_at_login: bool,
     /// A cpal device id; None follows the system default microphone.
     pub microphone: Option<String>,
+    /// Its name, to show while it is unplugged.
+    pub microphone_name: Option<String>,
 }
 
 impl Default for Settings {
@@ -20,6 +22,7 @@ impl Default for Settings {
             smart_formatting: true,
             launch_at_login: true,
             microphone: None,
+            microphone_name: None,
         }
     }
 }

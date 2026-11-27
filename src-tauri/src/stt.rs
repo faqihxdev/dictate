@@ -26,6 +26,7 @@ const MODEL: &str = "models/gemini-3.5-transcribe-live";
 const MAX_SAMPLES_PER_MESSAGE: usize = 16_000;
 const SEND_THRESHOLD: usize = 1_600;
 const FINAL_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Clone)]
 pub struct Config {
@@ -53,6 +54,13 @@ fn setup(cfg: &Config) -> Value {
 }
 
 pub async fn connect(cfg: Config) -> Result<Ws> {
+    match tokio::time::timeout(CONNECT_TIMEOUT, open(cfg)).await {
+        Ok(ws) => ws,
+        Err(_) => bail!("Gemini took too long to connect"),
+    }
+}
+
+async fn open(cfg: Config) -> Result<Ws> {
     let mut req = URL.into_client_request()?;
     req.headers_mut()
         .insert("x-goog-api-key", HeaderValue::from_str(&cfg.key)?);

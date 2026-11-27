@@ -7,71 +7,80 @@
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   body {
     display: flex; align-items: flex-end; justify-content: center;
-    font: 500 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font: 500 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
     color: #e6e6e6; user-select: none; cursor: default;
   }
   .pill {
-    display: flex; align-items: center; gap: 8px;
-    height: 32px; padding: 0 12px; margin-bottom: 6px;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    box-sizing: border-box; height: 32px; padding: 0 12px; margin-bottom: 14px;
+    max-width: calc(100vw - 16px); overflow: hidden;
     border-radius: 16px; background: #000; border: 1px solid #2b2b2b;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .4);
     transform-origin: 50% 100%;
     animation: in 120ms cubic-bezier(.2, .8, .2, 1);
+    transition: width 140ms cubic-bezier(.2, .8, .2, 1);
   }
   .pill[hidden] { display: none; }
+  .pill[data-state="handsfree"] { padding: 0 3px; }
   @keyframes in { from { opacity: 0; transform: translateY(4px) scale(.96); } }
 
-  .bars { display: flex; align-items: center; gap: 2px; height: 16px; }
+  .bars { display: flex; align-items: center; gap: 2px; height: 16px; flex: none; }
   .bars i {
     width: 2px; height: 16px; border-radius: 1px; background: #fff;
     transform: scaleY(.12); transition: transform 70ms linear;
   }
-  .dots { display: flex; gap: 4px; padding: 0 6px; }
+  .dots { display: flex; gap: 4px; padding: 0 6px; flex: none; }
   .dots i { width: 4px; height: 4px; border-radius: 50%; background: #fff; animation: dot 900ms ease-in-out infinite; }
   .dots i:nth-child(2) { animation-delay: 150ms; }
   .dots i:nth-child(3) { animation-delay: 300ms; }
   @keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 
-  .timer { color: #8a8a8a; font-variant-numeric: tabular-nums; min-width: 30px; }
-  .msg { white-space: nowrap; }
+  .timer { color: #a0a0a0; font-variant-numeric: tabular-nums; flex: none; }
+  .timer.ending { color: #fff; }
+  .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; line-height: 16px; }
+  .check { width: 10px; height: 10px; flex: none; }
   .btn {
-    all: unset; width: 18px; height: 18px; border-radius: 50%;
-    display: grid; place-items: center; background: #1c1c1c; color: #bdbdbd;
+    all: unset; box-sizing: border-box; width: 24px; height: 24px; flex: none; border-radius: 50%;
+    display: grid; place-items: center; background: #1c1c1c; color: #c8c8c8;
   }
-  .btn:hover { background: #2a2a2a; color: #fff; }
-  .btn:focus-visible { outline: 1px solid #fff; }
-  .btn svg { width: 8px; height: 8px; }
+  .btn:hover { background: #2e2e2e; color: #fff; }
+  .btn:active { background: #3a3a3a; }
+  .btn:focus-visible { outline: 1px solid #fff; outline-offset: 1px; }
+  .btn svg { width: 9px; height: 9px; }
   .stop { background: #fff; color: #000; }
   .stop:hover { background: #d9d9d9; color: #000; }
+  .stop:active { background: #bfbfbf; }
+  .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  .bars, .dots, .timer, .msg, .btn { display: none; }
+  .bars, .dots, .timer, .msg, .btn, .check { display: none; }
   [data-state="listening"] .bars,
   [data-state="handsfree"] .bars,
   [data-state="handsfree"] .timer,
-  [data-state="handsfree"] .btn { display: flex; }
-  [data-state="handsfree"] .btn { display: grid; }
   [data-state="finishing"] .dots { display: flex; }
+  [data-state="handsfree"] .btn { display: grid; }
+  [data-state="done"] .check { display: block; }
   [data-state="done"] .msg,
   [data-state="info"] .msg { display: block; }
-  [data-state="done"] .msg::before { content: "✓  "; }
 
   @media (prefers-reduced-motion: reduce) {
     .pill, .dots i { animation: none; }
-    .bars i { transition: none; }
+    .pill, .bars i { transition: none; }
   }
 </style>
 </head>
 <body>
-  <div id="pill" class="pill" data-state="hidden" hidden role="status" aria-live="polite">
+  <div id="live" class="live" role="status" aria-live="polite"></div>
+  <div id="pill" class="pill" data-state="hidden" hidden>
     <button id="cancel" class="btn" aria-label="Cancel dictation" title="Cancel (Esc)">
       <svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
     </button>
     <div id="bars" class="bars" aria-hidden="true"></div>
-    <span id="timer" class="timer">0:00</span>
+    <span id="timer" class="timer" aria-hidden="true">0:00</span>
     <button id="stop" class="btn stop" aria-label="Stop and paste" title="Stop and paste (Caps Lock)">
       <svg viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor"/></svg>
     </button>
-    <span class="dots" aria-label="Transcribing"><i></i><i></i><i></i></span>
+    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <svg class="check" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.3 2.3L8.5 2.8" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="msg" class="msg"></span>
   </div>
   <script src="overlay.js"></script>

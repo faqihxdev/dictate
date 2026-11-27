@@ -43,14 +43,22 @@ pub enum Outcome {
     CopiedOnly,
 }
 
+/// The paste shortcut to show when the user has to paste by hand.
+pub const MANUAL_PASTE: &str = if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" };
+
+/// Leaves the text on the clipboard for the user to paste.
+pub fn copy(text: &str) -> anyhow::Result<()> {
+    Clipboard::new()?.set().exclude_from_history().text(text)?;
+    Ok(())
+}
+
 pub fn paste(text: &str, target: &Target) -> anyhow::Result<Outcome> {
     let mut clipboard = Clipboard::new()?;
     let previous = clipboard.get_text().ok();
     clipboard.set().exclude_from_history().text(text)?;
-    if target.elevated {
+    if target.elevated || !platform::send_paste(target.is_terminal()) {
         return Ok(Outcome::CopiedOnly);
     }
-    platform::send_paste(target.is_terminal());
     if let Some(previous) = previous {
         let ours = text.to_string();
         thread::spawn(move || {

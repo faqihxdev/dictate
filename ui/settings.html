@@ -5,87 +5,127 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dictate</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg: #000;
+    --text: #e6e6e6;
+    --muted: #8f8f8f;      /* 6.6:1 on black */
+    --rule: #1f1f1f;       /* decorative dividers only */
+    --field: #0b0b0b;
+    --field-line: #5e5e5e; /* 3.3:1, a visible control boundary */
+    --button: #161616;
+    --button-hover: #242424;
+    --focus: #fff;
+  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: #000; color: #e6e6e6; }
-  body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; padding: 18px 18px 14px; user-select: none; }
-  h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; letter-spacing: .2px; }
-  .sub { color: #8a8a8a; margin: 0 0 16px; font-size: 12px; }
-  section { border-top: 1px solid #1f1f1f; padding: 12px 0; }
-  label.title { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: #8a8a8a; margin-bottom: 8px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
-  .row span small { display: block; color: #6f6f6f; font-size: 11px; }
-  .key { display: flex; gap: 6px; }
-  input[type=password] {
-    flex: 1; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid #2b2b2b;
-    background: #0b0b0b; color: #fff; font: 12px ui-monospace, "Cascadia Mono", monospace; outline: none;
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  html { scrollbar-color: #3a3a3a var(--bg); }
+  body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; padding: 18px 18px 16px; user-select: none; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 12px; }
+  section { border-top: 1px solid var(--rule); padding: 10px 0; }
+  section:last-of-type { padding-bottom: 0; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
+  small { display: block; color: var(--muted); font-size: 12px; }
+  .status { font-size: 12px; color: var(--muted); margin: 6px 0 0; user-select: text; }
+  .status.error { color: #fff; }
+  .status.error::before { content: "! "; font-weight: 700; }
+
+  .key { display: flex; flex-wrap: wrap; gap: 6px; }
+  input[type=password], select {
+    height: 30px; border-radius: 6px; border: 1px solid var(--field-line);
+    background: var(--field); color: var(--text); outline: none;
   }
-  input[type=password]:focus-visible, select:focus-visible { border-color: #8a8a8a; }
+  input[type=password] { flex: 1 1 160px; min-width: 0; padding: 0 10px; font: 12px ui-monospace, "Cascadia Mono", monospace; color: #fff; }
+  input[aria-invalid=true] { border-color: #fff; }
   .select { position: relative; }
-  .select::after { content: ""; position: absolute; right: 11px; top: 11px; width: 5px; height: 5px; border: solid #8a8a8a; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
-  select {
-    width: 100%; height: 28px; padding: 0 28px 0 10px; border-radius: 6px; border: 1px solid #2b2b2b;
-    background: #0b0b0b; color: #e6e6e6; font: inherit; outline: none; appearance: none; cursor: pointer;
-    text-overflow: ellipsis;
-  }
-  select:hover { background: #111; }
-  option { background: #0b0b0b; color: #e6e6e6; }
+  .select::after { content: ""; position: absolute; right: 12px; top: 11px; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+  select { width: 100%; padding: 0 30px 0 10px; font: inherit; appearance: none; cursor: pointer; text-overflow: ellipsis; }
+  select:hover:not(:disabled) { border-color: #7a7a7a; }
+  select:disabled { cursor: default; color: var(--muted); }
+  option { background: var(--field); color: var(--text); }
+
   button {
-    height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #2b2b2b;
-    background: #111; color: #e6e6e6; font: inherit; cursor: pointer;
+    height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #333;
+    background: var(--button); color: var(--text); font: inherit; cursor: pointer;
   }
-  button:hover { background: #1a1a1a; }
-  button:focus-visible, .switch input:focus-visible + i { outline: 1px solid #fff; outline-offset: 2px; }
+  button:hover:not(:disabled) { background: var(--button-hover); }
+  button:active:not(:disabled) { background: #2e2e2e; }
+  button:disabled { opacity: .45; cursor: default; }
   button.primary { background: #fff; color: #000; border-color: #fff; }
-  button.primary:hover { background: #d9d9d9; }
-  .status { font-size: 11px; color: #8a8a8a; margin-top: 6px; min-height: 15px; }
-  .switch { position: relative; width: 30px; height: 18px; flex: none; }
+  button.primary:hover:not(:disabled) { background: #d9d9d9; }
+  button.link { all: unset; color: #fff; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: 12px; border-radius: 2px; }
+  button.link:hover { text-decoration-thickness: 2px; }
+  :is(button, input, select):focus-visible, .switch input:focus-visible + i { outline: 1px solid var(--focus); outline-offset: 2px; }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; cursor: pointer; }
+  .row:first-of-type { padding-top: 0; }
+  .row:last-of-type { padding-bottom: 0; }
+  .row.static { cursor: default; }
+  .switch { position: relative; width: 32px; height: 20px; flex: none; }
   .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-  .switch i { position: absolute; inset: 0; border-radius: 9px; background: #262626; transition: background 120ms; pointer-events: none; }
-  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #8a8a8a; transition: transform 120ms, background 120ms; }
-  .switch input:checked + i { background: #fff; }
+  .switch i { position: absolute; inset: 0; border-radius: 10px; background: #2a2a2a; border: 1px solid var(--field-line); transition: background 120ms; pointer-events: none; }
+  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #9a9a9a; transition: transform 120ms, background 120ms; }
+  .switch input:checked + i { background: #fff; border-color: #fff; }
   .switch input:checked + i::after { transform: translateX(12px); background: #000; }
+  .row:hover .switch i { border-color: #8a8a8a; }
+
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 12px; }
-  dt { color: #fff; } dd { margin: 0; color: #8a8a8a; }
-  kbd { font: 11px ui-monospace, "Cascadia Mono", monospace; padding: 1px 5px; border: 1px solid #2b2b2b; border-radius: 4px; color: #e6e6e6; }
+  dt { color: #fff; white-space: nowrap; } dd { margin: 0; color: var(--muted); }
+  kbd { font: 11px ui-monospace, "Cascadia Mono", monospace; padding: 1px 5px; border: 1px solid #3a3a3a; border-radius: 4px; color: var(--text); }
+
   @media (prefers-reduced-motion: reduce) { .switch i, .switch i::after { transition: none; } }
+  @media (forced-colors: active) {
+    .switch i { border: 1px solid CanvasText; background: Canvas; }
+    .switch i::after { background: CanvasText; forced-color-adjust: none; }
+    .switch input:checked + i { background: Highlight; border-color: Highlight; }
+    .switch input:checked + i::after { background: HighlightText; }
+    .status.error::before { forced-color-adjust: none; }
+  }
 </style>
 </head>
 <body>
   <h1>Dictate</h1>
-  <p class="sub">Runs in the tray. Close this window any time.</p>
+  <p class="sub" id="sub">Keeps running in the tray. Click its icon to come back here.</p>
 
-  <section>
-    <label class="title" for="key">Gemini API key</label>
+  <section aria-labelledby="keyTitle">
+    <h2 id="keyTitle"><label for="key">Gemini API key</label></h2>
     <div class="key">
-      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key">
-      <button id="saveKey" class="primary">Save</button>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="keyStatus">
+      <button id="saveKey" disabled>Save</button>
     </div>
-    <div id="keyStatus" class="status" role="status"></div>
+    <p id="keyStatus" class="status" role="status"></p>
+    <button id="getKey" class="link" hidden>Get a free key from Google AI Studio</button>
   </section>
 
-  <section>
-    <div class="row"><span>Sounds<small>Quiet tick on start and stop</small></span>
-      <label class="switch"><input type="checkbox" data-setting="sounds" aria-label="Sounds"><i></i></label></div>
-    <div class="row"><span>One line in terminals<small>Newlines never submit a prompt early</small></span>
-      <label class="switch"><input type="checkbox" data-setting="single_line_terminals" aria-label="One line in terminals"><i></i></label></div>
-    <div class="row"><span>Smart formatting<small>Punctuation and self-corrections</small></span>
-      <label class="switch"><input type="checkbox" data-setting="smart_formatting" aria-label="Smart formatting"><i></i></label></div>
-    <div class="row"><span id="loginLabel">Start with Windows</span>
-      <label class="switch"><input type="checkbox" data-setting="launch_at_login" aria-labelledby="loginLabel"><i></i></label></div>
+  <section aria-labelledby="optionsTitle">
+    <h2 id="optionsTitle">Options</h2>
+    <label class="row"><span><span id="n-sounds">Sounds</span><small id="d-sounds">Quiet ticks on start, stop and errors</small></span>
+      <span class="switch"><input type="checkbox" role="switch" data-setting="sounds" aria-labelledby="n-sounds" aria-describedby="d-sounds"><i></i></span></label>
+    <label class="row"><span><span id="n-single">One line in terminals</span><small id="d-single">Newlines never submit a prompt early</small></span>
+      <span class="switch"><input type="checkbox" role="switch" data-setting="single_line_terminals" aria-labelledby="n-single" aria-describedby="d-single"><i></i></span></label>
+    <label class="row"><span><span id="n-smart">Smart formatting</span><small id="d-smart">Punctuation and self-corrections</small></span>
+      <span class="switch"><input type="checkbox" role="switch" data-setting="smart_formatting" aria-labelledby="n-smart" aria-describedby="d-smart"><i></i></span></label>
+    <label class="row"><span><span id="n-login">Start with Windows</span><small id="d-login">Opens in the tray when you sign in</small></span>
+      <span class="switch"><input type="checkbox" role="switch" data-setting="launch_at_login" aria-labelledby="n-login" aria-describedby="d-login"><i></i></span></label>
+    <p id="optionsStatus" class="status error" role="alert" hidden></p>
   </section>
 
-  <section>
-    <label class="title" for="mic">Microphone</label>
-    <div class="select"><select id="mic"></select></div>
+  <section aria-labelledby="micTitle">
+    <h2 id="micTitle"><label for="mic">Microphone</label></h2>
+    <div class="select"><select id="mic" aria-describedby="micStatus"></select></div>
+    <p id="micStatus" class="status" role="status" hidden></p>
   </section>
 
-  <section>
-    <div class="row"><span>Dictionary<small id="dictCount"></small><small id="dictSync"></small></span>
-      <button id="openDict">Edit</button></div>
+  <section aria-labelledby="dictTitle">
+    <h2 id="dictTitle">Dictionary</h2>
+    <div class="row static"><span><span id="dictCount"></span><small id="dictSync"></small></span>
+      <button id="openDict" aria-label="Edit dictionary">Edit</button></div>
   </section>
 
-  <section>
+  <section aria-labelledby="keysTitle">
+    <h2 id="keysTitle">Shortcuts</h2>
     <dl>
       <dt><kbd>Caps Lock</kbd> hold</dt><dd>Talk, release to paste</dd>
       <dt><kbd>Caps Lock</kbd> ×2</dt><dd>Hands-free, tap again to paste</dd>
