@@ -166,11 +166,20 @@ fn default_id() -> Option<String> {
 /// Opens the chosen microphone, or the system default when it is unset or unplugged.
 fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
     let host = cpal::default_host();
-    let device = id
-        .and_then(|id| id.parse::<cpal::DeviceId>().ok())
-        .and_then(|id| host.device_by_id(&id))
-        .or_else(|| host.default_input_device())
-        .ok_or_else(|| anyhow::anyhow!("No microphone found"))?;
+    if let Some(device) = id.and_then(|id| id.parse::<cpal::DeviceId>().ok()).and_then(|id| host.device_by_id(&id)) {
+        return open_device(&device, sink, level);
+    }
+    let default = host.default_input_device().ok_or_else(|| anyhow::anyhow!("No microphone found"))?;
+    // On Windows, cpal opens the default through a virtual device. Its activation has
+    // failed with RPC_E_CHANGED_MODE on every press until Dictate restarted, so the
+    // microphone is opened by its id. `run` already reopens when the default changes.
+    match default.id().ok().and_then(|id| host.device_by_id(&id)) {
+        Some(device) => open_device(&device, sink.clone(), level.clone()).or_else(|_| open_device(&default, sink, level)),
+        None => open_device(&default, sink, level),
+    }
+}
+
+fn open_device(device: &cpal::Device, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
     let config = device.default_input_config()?;
     let dead = Arc::new(AtomicBool::new(false));
     let dead_cb = dead.clone();
