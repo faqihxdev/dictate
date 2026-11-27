@@ -93,13 +93,13 @@ let recordingSince = 0;
 // A muted or dead microphone shows while you talk, not only after you release.
 function checkSilence(now) {
   const recording = pill.dataset.state === "listening" || pill.dataset.state === "handsfree";
-  if (!recording) return;
+  if (!recording || pill.classList.contains("prompt")) return;
   loudest = Math.max(loudest, level);
   const silent = loudest < SILENT && now - recordingSince > SILENCE_HINT_MS;
   if (silent !== pill.classList.contains("silent")) {
     resize(() => {
       pill.classList.toggle("silent", silent);
-      msg.replaceChildren(...renderText(silent ? "No mic signal" : ""));
+      msg.replaceChildren(...renderText(silent ? (pill.dataset.state === "handsfree" ? "No signal" : "No mic signal") : ""));
       pill.dataset.tone = silent ? "error" : "";
     });
     if (silent) live.textContent = "No sound from the microphone";
@@ -155,6 +155,8 @@ function apply({ state, text, tone }) {
     pill.dataset.state = state;
     pill.dataset.tone = tone ?? "";
     pill.classList.remove("silent");
+    // Text during hands-free is a prompt such as "Esc again to discard".
+    pill.classList.toggle("prompt", state === "handsfree" && Boolean(text));
     pill.hidden = state === "hidden";
     msg.replaceChildren(...renderText(text));
     msg.title = text || "";

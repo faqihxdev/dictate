@@ -51,6 +51,10 @@ const RETRY_BUDGET: Duration = Duration::from_secs(15);
 const SILENT_HOLD_FOR_SETTINGS: Duration = Duration::from_secs(2);
 /// Hands-free warns with a tick this long before it pastes on its own.
 const CAP_WARNING: Duration = Duration::from_secs(20);
+/// Past this much hands-free speech, Esc or the cancel button asks for a second press.
+const DISCARD_CONFIRM_AFTER: Duration = Duration::from_secs(10);
+/// How long the "Esc again to discard" prompt waits for that second press.
+const DISCARD_CONFIRM: Duration = Duration::from_millis(2500);
 
 /// One soft tick shortly before hands-free reaches its cap.
 fn warn_before_cap(ctx: &Ctx, id: u64) {
@@ -59,7 +63,7 @@ fn warn_before_cap(ctx: &Ctx, id: u64) {
         sleep(HANDS_FREE_MAX - CAP_WARNING).await;
         let still_recording = shared.recording.load(Ordering::SeqCst) == id && hotkey::ESC_ARMED.load(Ordering::Relaxed);
         if still_recording && shared.finishing.load(Ordering::SeqCst) != id && shared.settings.read().unwrap().sounds {
-            sounds::stop();
+            sounds::warn();
         }
     });
 }
@@ -86,7 +90,8 @@ pub struct Shared {
     problem: Mutex<Option<Problem>>,
     /// Id of the recording waiting on Gemini, or 0; Esc abandons it.
     finishing: AtomicU64,
-    abandoned: AtomicU64,
+    /// Every recording the user dropped while it waited on Gemini.
+    abandoned: Mutex<std::collections::HashSet<u64>>,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -109,7 +114,7 @@ impl Shared {
             recording: AtomicU64::new(0),
             problem: Mutex::new(None),
             finishing: AtomicU64::new(0),
-            abandoned: AtomicU64::new(0),
+            abandoned: Mutex::new(Default::default()),
         }
     }
 
@@ -170,6 +175,8 @@ struct Recording {
     cfg: stt::Config,
     /// The microphone disconnected before the user stopped.
     mic_lost: bool,
+    /// Hands-free reached its time limit and stopped on its own.
+    capped: bool,
 }
 
 struct Ctx {
@@ -239,6 +246,7 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
     let mut phase = Phase::Idle;
     let mut rec: Option<Recording> = None;
     let mut ignore_next_up = false;
+    let mut discard_asked: Option<Instant> = None;
 
     loop {
         let deadline = match phase {
@@ -296,9 +304,13 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     }
                 }
             }
+            // A click on the pill only means something in hands-free; checking the
+            // phase first keeps a late click from taking a newer recording.
             Event::Stop => {
-                if let (Phase::HandsFree(_), Some(r)) = (&phase, rec.take()) {
-                    finish(&ctx, r);
+                if matches!(phase, Phase::HandsFree(_)) {
+                    if let Some(r) = rec.take() {
+                        finish(&ctx, r);
+                    }
                     phase = Phase::Idle;
                 }
             }
@@ -310,7 +322,8 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     phase = Phase::Idle;
                 }
                 Phase::HandsFree(_) => {
-                    if let Some(r) = rec.take() {
+                    if let Some(mut r) = rec.take() {
+                        r.capped = true;
                         finish(&ctx, r);
                     }
                     phase = Phase::Idle;
@@ -319,6 +332,24 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
             },
             Event::Key(Key::Escape) | Event::Cancel => {
                 let sounds = ctx.shared.settings.read().unwrap().sounds;
+                // A long hands-free recording takes a second press to throw away.
+                if let (Phase::HandsFree(started), Some(_)) = (&phase, &rec) {
+                    let asked_recently = discard_asked.is_some_and(|at: Instant| at.elapsed() < DISCARD_CONFIRM);
+                    if started.elapsed() > DISCARD_CONFIRM_AFTER && !asked_recently {
+                        discard_asked = Some(Instant::now());
+                        let generation = ctx.show_tone("handsfree", Some("Esc again to discard".into()), Some("error"));
+                        let (app, shared) = (ctx.app.clone(), ctx.shared.clone());
+                        tauri::async_runtime::spawn(async move {
+                            sleep(DISCARD_CONFIRM).await;
+                            if shared.overlay_gen.load(Ordering::SeqCst) == generation {
+                                shared.overlay_gen.fetch_add(1, Ordering::SeqCst);
+                                overlay::show(&app, View { state: "handsfree", text: None, tone: None });
+                            }
+                        });
+                        continue;
+                    }
+                }
+                discard_asked = None;
                 if let Some(r) = rec.take() {
                     if sounds {
                         sounds::cancel();
@@ -328,7 +359,7 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     // Still waiting on Gemini: drop that result.
                     let waiting = ctx.shared.finishing.swap(0, Ordering::SeqCst);
                     if waiting != 0 {
-                        ctx.shared.abandoned.store(waiting, Ordering::SeqCst);
+                        ctx.shared.abandoned.lock().unwrap().insert(waiting);
                         hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
                         if sounds {
                             sounds::cancel();
@@ -443,6 +474,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         tape,
         cfg: retry_cfg,
         mic_lost: false,
+        capped: false,
     })
 }
 
@@ -464,7 +496,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
         // A short silent hold is usually a change of mind; only a longer one
         // points at the microphone.
         if rec.started.elapsed() < SILENT_HOLD_FOR_SETTINGS {
-            return ctx.fail("No sound from the mic", 2000);
+            return ctx.fail("No sound. Is the mic muted?", 2000);
         }
         return ctx.fail_in_settings(
             "mic",
@@ -502,9 +534,10 @@ fn finish(ctx: &Ctx, rec: Recording) {
         }
         let _ = rec.ctrl.send(stt::Ctrl::Finish);
         let mut result = rec.session.await;
+        let dropped = |shared: &Shared| shared.abandoned.lock().unwrap().contains(&rec.id);
         if let Ok(Err(e)) = &result {
             log_error(e, spoken, rec.warm_age);
-            if retryable(e) {
+            if retryable(e) && !dropped(&shared) {
                 if current(&shared) {
                     let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
                     ctx.show("finishing", Some("Reconnecting…".into()));
@@ -521,7 +554,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
         }
         let transcribed_ms = released.elapsed().as_millis();
         prewarm(shared.clone());
-        if shared.abandoned.load(Ordering::SeqCst) == rec.id {
+        if shared.abandoned.lock().unwrap().remove(&rec.id) {
             return;
         }
         let _ = shared.finishing.compare_exchange(rec.id, 0, Ordering::SeqCst, Ordering::SeqCst);
@@ -536,8 +569,12 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Ok(None)) => return,
             _ if !visible => return,
             Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that. Try again", 2000),
+            // Only if this key is still the saved one; a key replaced meanwhile is fine.
             Ok(Err(e)) if e.to_string().contains("API key") => {
-                crate::set_tray_tooltip(&ctx.app, false);
+                if ctx.shared.key.read().unwrap().as_deref() != Some(rec.cfg.key.as_str()) {
+                    return;
+                }
+                crate::set_tray_tooltip(&ctx.app, crate::Tooltip::Rejected);
                 return ctx.fail_in_settings(
                     "key",
                     "Gemini rejected your key. See Settings",
@@ -583,12 +620,16 @@ fn finish(ctx: &Ctx, rec: Recording) {
         }
         match outcome {
             Ok(paste::Outcome::Pasted) if rec.mic_lost => ctx.fail(format!("Mic lost. Pasted {count}"), 3500),
+            Ok(paste::Outcome::Pasted) if rec.capped => {
+                let generation = ctx.show("done", Some(format!("10-min limit. Pasted {count}")));
+                hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 3000);
+            }
             Ok(paste::Outcome::Pasted) => {
                 let generation = ctx.show("done", Some(count));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
             // Focus moved, so the shortcut for the original app may be wrong.
-            Ok(paste::Outcome::Moved) => ctx.flash("Copied to clipboard", 3000),
+            Ok(paste::Outcome::Moved) => ctx.flash(format!("Focus moved. Press {} to paste", paste::MANUAL_PASTE), 3500),
             Ok(paste::Outcome::CopiedOnly) => ctx.flash(format!("Copied. Press {} to paste", target.paste_shortcut()), 3500),
             Err(_) => ctx.fail("Couldn't paste. Try again", 2500),
         }
@@ -702,7 +743,7 @@ fn add_selection(ctx: &Ctx) {
         match added {
             Ok(true) => ctx.ok(format!("Added “{}”", short_term(&term)), 1600),
             Ok(false) => ctx.flash("Already in your dictionary", 1600),
-            Err(_) => ctx.fail("Couldn't save the dictionary", 2500),
+            Err(_) => ctx.fail("Couldn't save the word. Try again", 2500),
         }
     });
 }

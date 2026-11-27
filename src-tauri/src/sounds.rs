@@ -1,6 +1,7 @@
 //! Very quiet ticks, synthesised once and played from memory: a high one on
 //! start (twice for hands-free), a lower one on stop, a soft low one on cancel,
-//! and a falling pair when something fails.
+//! a soft even pair before hands-free's time limit, and a falling pair when
+//! something fails.
 
 use std::sync::OnceLock;
 
@@ -94,6 +95,19 @@ static STOP: OnceLock<platform::Sound> = OnceLock::new();
 static ERROR: OnceLock<platform::Sound> = OnceLock::new();
 
 static CANCEL: OnceLock<platform::Sound> = OnceLock::new();
+static WARN: OnceLock<platform::Sound> = OnceLock::new();
+
+/// Two soft equal ticks: hands-free is about to reach its limit.
+pub fn warn() {
+    WARN.get_or_init(|| {
+        let mut pcm = Vec::new();
+        tone(&mut pcm, 990.0, 35, 0.07);
+        tone(&mut pcm, 0.0, 70, 0.0);
+        tone(&mut pcm, 990.0, 35, 0.07);
+        platform::Sound::new(wav(pcm))
+    })
+    .play();
+}
 
 /// A soft, low tick when a dictation is thrown away.
 pub fn cancel() {

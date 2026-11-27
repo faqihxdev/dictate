@@ -78,16 +78,24 @@ fn reveal(w: &tauri::WebviewWindow) {
 /// Sizes Settings to its content, capped to the screen, then shows it. The page
 /// reports its height in CSS px and its device pixel ratio, which includes
 /// Windows text scaling; the window keeps a 360 CSS px wide layout at any scale.
+/// Returns false when the content is taller than the screen allows; the page then
+/// switches to its compact layout and reports again (`compact`), and only then is
+/// the window shown, so it doesn't visibly resize.
 #[tauri::command]
-fn fit_settings(app: AppHandle, height: f64, ratio: f64) {
-    let Some(w) = app.get_webview_window("settings") else { return };
-    let Ok(scale) = w.scale_factor() else { return };
+fn fit_settings(app: AppHandle, height: f64, ratio: f64, compact: bool) -> bool {
+    let Some(w) = app.get_webview_window("settings") else { return true };
+    let Ok(scale) = w.scale_factor() else { return true };
     let ratio = ratio.max(scale);
     let screen = w.current_monitor().ok().flatten().map(|m| m.work_area().size).unwrap_or(tauri::PhysicalSize::new(1920, 1080));
     let width = (360.0 * ratio).min(screen.width as f64 - 40.0 * scale);
-    let physical = (height * ratio).clamp(200.0 * scale, screen.height as f64 - 80.0 * scale);
+    let limit = screen.height as f64 - 80.0 * scale;
+    let fits = height * ratio <= limit;
+    let physical = (height * ratio).clamp(200.0 * scale, limit);
     let _ = w.set_size(tauri::PhysicalSize::new(width, physical));
-    reveal(&w);
+    if fits || compact {
+        reveal(&w);
+    }
+    fits
 }
 
 /// The overlay page reports its device pixel ratio, from which it learns the text scale.
@@ -149,18 +157,31 @@ const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
 /// Passed by the sign-in entry, so a launch by hand can be told apart.
 const AUTOSTART_ARG: &str = "--autostart";
 
-fn tray_tooltip(ready: bool) -> &'static str {
-    if ready {
-        "Dictate: hold Caps Lock to talk"
-    } else {
-        "Dictate: add your Gemini key in Settings"
+pub enum Tooltip {
+    Ready,
+    NoKey,
+    Rejected,
+}
+
+fn tray_tooltip(state: Tooltip) -> &'static str {
+    match state {
+        Tooltip::Ready => "Dictate: hold Caps Lock to talk",
+        Tooltip::NoKey => "Dictate: add your Gemini key in Settings",
+        Tooltip::Rejected => "Dictate: replace your Gemini key in Settings",
     }
 }
 
-pub fn set_tray_tooltip(app: &AppHandle, ready: bool) {
+pub fn set_tray_tooltip(app: &AppHandle, state: Tooltip) {
     if let Some(tray) = app.tray_by_id("dictate") {
-        let _ = tray.set_tooltip(Some(tray_tooltip(ready)));
+        let _ = tray.set_tooltip(Some(tray_tooltip(state)));
     }
+}
+
+#[derive(Serialize)]
+struct KeySaved {
+    message: &'static str,
+    /// Gemini accepted it; false when the check couldn't reach Gemini.
+    verified: bool,
 }
 
 enum KeyCheck {
@@ -243,7 +264,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
 
 /// Checks the key with Gemini, then saves it. Returns the line to show under the field.
 #[tauri::command]
-async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> Result<String, String> {
+async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) -> Result<KeySaved, String> {
     let key = key.trim().to_string();
     if key.len() < 20 || key.contains(char::is_whitespace) {
         return Err("That doesn't look like a Gemini API key".into());
@@ -261,8 +282,8 @@ async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) ->
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
     state.shared.clear_problem("key");
-    set_tray_tooltip(&app, true);
-    Ok(message.into())
+    set_tray_tooltip(&app, Tooltip::Ready);
+    Ok(KeySaved { message, verified: matches!(check, KeyCheck::Works) })
 }
 
 #[tauri::command]
@@ -428,7 +449,7 @@ pub fn run() {
                 if apply_autostart(&handle, saved.launch_at_login).is_err() {
                     handle.state::<AppState>().shared.set_problem(
                         "startup",
-                        "Couldn't turn on Start with Windows. Turn the switch off and on to try again.",
+                        "Couldn't turn on Start with Windows. Turn the switch on to try again.",
                     );
                 }
             } else if launcher.is_enabled().unwrap_or(false) {
@@ -450,7 +471,7 @@ pub fn run() {
                 .icon(tauri::include_image!("icons/tray.png"))
                 .icon_as_template(true)
                 .show_menu_on_left_click(true);
-            tray.tooltip(tray_tooltip(has_key))
+            tray.tooltip(tray_tooltip(if has_key { Tooltip::Ready } else { Tooltip::NoKey }))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "settings" => show_settings(app),

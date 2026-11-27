@@ -29,16 +29,23 @@
   h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
   small { display: block; color: var(--muted); font-size: 12px; }
   .status { font-size: 12px; color: var(--muted); margin: 6px 0 0; user-select: text; }
+  .status { text-wrap: pretty; }
   .status.error, .status.ok { color: #fff; padding-left: 20px; text-indent: -20px; }
   /* The same "!" disc and check the overlay uses. */
-  .status.error::before, .status.ok::before {
-    display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; text-indent: 0;
-  }
-  .status.error::before {
-    content: "!"; border-radius: 50%; background: #fff; color: #000;
+  .mark { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; text-indent: 0; }
+  .mark.error {
+    border-radius: 50%; background: #fff; color: #000;
     font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
   }
-  .status.ok::before { content: "✓"; font: 700 12px/14px "Segoe UI Symbol", "Segoe UI", system-ui, sans-serif; text-align: center; }
+  .mark svg { width: 14px; height: 14px; padding: 1px; box-sizing: border-box; }
+  .mark path { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  /* Large Windows text: tighter spacing and no row descriptions, so nothing scrolls. */
+  body.compact { padding-top: 12px; padding-bottom: 10px; }
+  .compact .sub { display: none; }
+  .compact section { padding: 6px 0; }
+  .compact .row { padding: 2px 0; }
+  .compact .row:not(.static) small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compact dl { gap: 2px 12px; }
 
   .key { display: flex; flex-wrap: wrap; gap: 6px; }
   input[type=password], select {
@@ -46,7 +53,7 @@
     background: var(--field); color: var(--text); outline: none;
   }
   input[type=password] { flex: 1 1 160px; min-width: 0; padding: 4px 10px; font: 12px ui-monospace, "Cascadia Mono", monospace; color: #fff; }
-  input::placeholder { color: var(--muted); opacity: 1; }
+  input::placeholder { color: var(--muted); opacity: 1; font: 13px "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; }
   input[aria-invalid=true] { border-color: #fff; }
   .select { position: relative; }
   .select::after { content: ""; position: absolute; right: 12px; top: 11px; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
@@ -100,13 +107,14 @@
     .switch i::after { background: CanvasText; forced-color-adjust: none; }
     .switch input:checked + i { background: Highlight; border-color: Highlight; }
     .switch input:checked + i::after { background: HighlightText; }
-    .status.error::before { background: CanvasText; color: Canvas; forced-color-adjust: none; }
+    .mark.error { background: CanvasText; color: Canvas; forced-color-adjust: none; }
+    .mark path { stroke: CanvasText; }
   }
 </style>
 </head>
 <body>
   <h1>Dictate</h1>
-  <p class="sub" id="sub">Runs in the tray. Reopen it from Start or the tray.</p>
+  <p class="sub" id="sub">Runs in the tray. Reopen this window from Start.</p>
 
   <section aria-labelledby="keyTitle">
     <h2 id="keyTitle"><label for="key">Gemini API key</label></h2>

@@ -76,15 +76,19 @@
   [data-state="done"] .msg,
   [data-state="info"] .msg,
   [data-state="finishing"] .msg:not(:empty),
-  .silent .msg { display: flex; }
-  /* A flat meter says nothing a silent mic hint doesn't; the hint takes its place. */
-  .pill.silent .bars { display: none; }
-  .silent .bang, .silent .msg { order: 1; }
-  .silent .timer, .silent .stop { order: 2; }
+  .silent .msg, .pill.prompt .msg { display: flex; }
+  /* A hint (silent mic, or "Esc again to discard") takes the meter's place. */
+  .pill.silent .bars, .pill.prompt .bars { display: none; }
+  .silent .bang, .silent .msg, .prompt .bang, .prompt .msg { order: 1; }
+  .silent .timer, .silent .stop, .prompt .timer, .prompt .stop { order: 2; }
+  /* In hands-free the hint takes exactly the meter's 70 px, so Stop doesn't move. */
+  [data-state="handsfree"].silent .bang { display: none; }
+  [data-state="handsfree"].silent .msg { width: 70px; justify-content: center; }
   [data-state="finishing"] .msg { color: #a0a0a0; }
 
+  /* The dots only pulse in place, so they keep going: they're the sign it's working. */
   @media (prefers-reduced-motion: reduce) {
-    .pill, .dots i { animation: none; }
+    .pill { animation: none; }
     .pill, .bars i { transition: none; }
   }
   @media (forced-colors: active) {

@@ -116,7 +116,10 @@ pub fn paste(text: &str, target: &Target) -> anyhow::Result<Outcome> {
 /// Copies the current selection (the user is holding Ctrl) and restores the clipboard.
 pub fn read_selection() -> Option<String> {
     let mut clipboard = Clipboard::new().ok()?;
-    let previous = clipboard.get_text().ok();
+    let previous = match clipboard.get_text() {
+        Ok(t) => Some(Previous::Text(t)),
+        Err(_) => clipboard.get_image().ok().map(|i| Previous::Image(i.to_owned_img())),
+    };
     let _ = clipboard.clear();
     platform::send_copy();
     let mut selection = None;
@@ -129,13 +132,11 @@ pub fn read_selection() -> Option<String> {
             }
         }
     }
-    match previous {
-        Some(previous) => {
-            let _ = clipboard.set().exclude_from_history().text(previous);
-        }
-        None => {
-            let _ = clipboard.clear();
-        }
-    }
+    let restore = clipboard.set().exclude_from_history();
+    let _ = match previous {
+        Some(Previous::Text(t)) => restore.text(t),
+        Some(Previous::Image(i)) => restore.image(i),
+        None => clipboard.clear(),
+    };
     selection
 }

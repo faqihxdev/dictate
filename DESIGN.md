@@ -14,7 +14,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **The overlay never takes focus.** Text must paste into the app the user was in. Its buttons appear only in hands-free mode, where the mouse is free.
 - **Overlay position.** Bottom centre of the main screen, in a 280×56 transparent window.
 - **Fixed hotkeys.** Caps Lock based, with no rebinding UI. Settings lists them for reference.
-- **Settings is one small window**, created on demand and destroyed on close, so only the overlay stays in memory. It takes its content's height, so it never scrolls.
+- **Settings is one small window**, created on demand and destroyed on close, so only the overlay stays in memory. It takes its content's height.
 - **Messages fit the pill.** Every flash is one short sentence with a next step, about 36 characters at most. Dictionary terms are shortened in messages. Errors that only Settings can fix open Settings.
 - **Failures are audible.** A falling double tick plays with every error message when Sounds is on.
 - **The level meter keeps moving under reduced motion.** It is the only sign the microphone hears you, so it isn't decoration.
@@ -30,4 +30,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **The pill is compact in every state.** Hands-free is as wide as its content; the countdown reads "−0:14" so it is as wide as the timer and the stop button stays put.
 - **Text is optically centred.** Pill text is trimmed to cap height (`text-box`) so the letters, not the font's line box, sit in the middle.
 - **A failed long dictation is not kept.** After the one automatic retry fails, the audio is dropped; holding recordings for a later retry is a feature, not a fix.
+- **Discarding a long hands-free recording takes two presses.** After 10 s, the first Esc or × shows "Esc again to discard" for 2.5 s; the second press discards.
+- **Settings has a compact layout.** If its content is taller than the screen allows (large Windows text), it drops the subtitle and row descriptions and tightens spacing; past that, it scrolls.
+- **Rare overlaps are left alone.** Two automatic pastes within half a second may not restore the original clipboard, a read-only field can swallow a paste that reported success, and a tray error during a recording isn't shown afterwards.
 - **Paste checks the focused control, not the browser tab.** A change of tab inside the same browser window can't be detected from outside, so it still receives the text.
