@@ -593,13 +593,15 @@ fn finish(ctx: &Ctx, rec: Recording) {
             }
         }
         let dict = ctx.shared.dict.current();
+        let mic_lost = rec.mic_lost;
         let outcome = tokio::task::spawn_blocking(move || {
             let mut text = dict.apply(&text);
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
-            // Dictate's own windows, such as the Settings key field, never get text.
-            let outcome = if target.own || !paste::foreground().same_window(&target) {
+            // Dictate's own windows, such as the Settings key field, never get text, and
+            // a recording the mic ended on its own never pastes into whatever has focus.
+            let outcome = if target.own || mic_lost || !paste::foreground().same_window(&target) {
                 paste::copy(&text).map(|_| paste::Outcome::Moved)
             } else {
                 paste::paste(&text, &target)
@@ -619,7 +621,9 @@ fn finish(ctx: &Ctx, rec: Recording) {
             return;
         }
         match outcome {
-            Ok(paste::Outcome::Pasted) if rec.mic_lost => ctx.fail(format!("Mic lost. Pasted {count}"), 3500),
+            Ok(paste::Outcome::Moved) if mic_lost => {
+                ctx.fail(format!("Mic lost. {} pastes {count}", paste::MANUAL_PASTE), 4000)
+            }
             Ok(paste::Outcome::Pasted) if rec.capped => {
                 let generation = ctx.show("done", Some(format!("10-min limit. Pasted {count}")));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 3000);

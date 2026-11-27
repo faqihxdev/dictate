@@ -92,8 +92,11 @@ fn on_caps(down: bool, shift: bool, ctrl: bool) -> Caps {
 /// Returns true when the Esc event should be swallowed.
 fn on_escape(down: bool) -> bool {
     if down && ESC_ARMED.load(Relaxed) {
-        ESC_SWALLOWED.store(true, Relaxed);
-        send(Key::Escape);
+        // A held key repeats its key-down; only the first counts as a press, so
+        // holding Esc can't answer "Esc again to discard" by itself.
+        if !ESC_SWALLOWED.swap(true, Relaxed) {
+            send(Key::Escape);
+        }
         return true;
     }
     !down && ESC_SWALLOWED.swap(false, Relaxed)
