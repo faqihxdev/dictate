@@ -101,6 +101,7 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
     let sink: Sink = Arc::new(Mutex::new(None));
     let mut stream: Option<(cpal::Stream, Arc<AtomicBool>)> = None;
     let mut stale = false;
+    let mut opened_default: Option<String> = None;
     let mut last_stop = Instant::now();
     loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
@@ -115,6 +116,12 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
             Ok(Cmd::Start(tx)) => {
                 *sink.lock().unwrap() = Some(tx);
                 let healthy = stream.as_ref().is_some_and(|(_, dead)| !dead.load(Ordering::Relaxed));
+                // Following the system default: reopen if the user changed it since.
+                let default_now = device.is_none().then(default_id).flatten();
+                if device.is_none() && default_now != opened_default {
+                    stale = true;
+                }
+                opened_default = default_now;
                 if !healthy || stale {
                     stream = None;
                     stale = false;
@@ -150,6 +157,10 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+}
+
+fn default_id() -> Option<String> {
+    cpal::default_host().default_input_device()?.id().ok().map(|id| id.to_string())
 }
 
 /// Opens the chosen microphone, or the system default when it is unset or unplugged.

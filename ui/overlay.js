@@ -33,6 +33,7 @@ const toHeight = (v) => Math.min(1, Math.max(0.12, Math.sqrt(v) * 2.6));
 
 function frame(now) {
   raf = requestAnimationFrame(frame);
+  checkSilence(now);
   smoothed += (level - smoothed) * 0.5;
   if (now - lastShift >= SHIFT_MS) {
     lastShift = now;
@@ -67,20 +68,41 @@ function resize(change, animate = true) {
   const from = pill.getBoundingClientRect().width;
   change();
   pill.style.width = "";
-  if (!animate || reduceMotion.matches || pill.hidden) return reportPill();
-  const to = pill.getBoundingClientRect().width;
-  if (Math.abs(to - from) < 1) return reportPill();
+  const final = pill.getBoundingClientRect();
+  reportPill(final);
+  if (!animate || reduceMotion.matches || pill.hidden || Math.abs(final.width - from) < 1) return;
   pill.style.width = `${from}px`;
   pill.getBoundingClientRect();
-  pill.style.width = `${to}px`;
-  setTimeout(reportPill, 160);
+  pill.style.width = `${final.width}px`;
 }
 
-// Tells the app where the pill is, so only the pill itself catches clicks.
-function reportPill() {
+// Tells the app where the pill ends up, so only the pill itself catches clicks,
+// from the first frame of the transition.
+function reportPill(r) {
   if (pill.dataset.state !== "handsfree") return;
-  const r = pill.getBoundingClientRect();
   invoke("overlay_pill", { x: r.x, y: r.y, width: r.width, height: r.height });
+}
+
+// Below this RMS the whole time, the microphone is sending silence (matches SILENT in controller.rs).
+const SILENT = 0.001;
+const SILENCE_HINT_MS = 1500;
+let loudest = 0;
+let recordingSince = 0;
+
+// A muted or dead microphone shows while you talk, not only after you release.
+function checkSilence(now) {
+  const recording = pill.dataset.state === "listening" || pill.dataset.state === "handsfree";
+  if (!recording) return;
+  loudest = Math.max(loudest, level);
+  const silent = loudest < SILENT && now - recordingSince > SILENCE_HINT_MS;
+  if (silent !== pill.classList.contains("silent")) {
+    resize(() => {
+      pill.classList.toggle("silent", silent);
+      msg.replaceChildren(...renderText(silent ? "No sound from the mic" : ""));
+      pill.dataset.tone = silent ? "error" : "";
+    });
+    if (silent) live.textContent = "No sound from the microphone";
+  }
 }
 
 // "Added “Some long term”" keeps its closing quote when the term is cut short.
@@ -114,6 +136,7 @@ function setState({ state, text, tone }) {
   resize(() => {
     pill.dataset.state = state;
     pill.dataset.tone = tone ?? "";
+    pill.classList.remove("silent");
     pill.hidden = state === "hidden";
     msg.replaceChildren(...renderText(text));
     msg.title = text || "";
@@ -129,6 +152,8 @@ function setState({ state, text, tone }) {
   if (state === "listening" && previous !== "handsfree") {
     history.fill(0);
     level = smoothed = 0;
+    loudest = 0;
+    recordingSince = performance.now();
   }
   if (state === "handsfree" && previous !== "handsfree") {
     handsFreeStart = performance.now();

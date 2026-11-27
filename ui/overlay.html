@@ -40,7 +40,7 @@
   .msg { display: flex; min-width: 0; white-space: nowrap; line-height: 16px; }
   .msg > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .msg > .fixed { flex: none; }
-  .check { width: 10px; height: 10px; flex: none; }
+  .check { box-sizing: border-box; width: 14px; height: 14px; padding: 1px; flex: none; }
   .bang {
     width: 14px; height: 14px; flex: none; border-radius: 50%; background: #fff; color: #000;
     font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
@@ -69,7 +69,12 @@
   [data-tone="error"] .bang { display: block; }
   [data-state="done"] .msg,
   [data-state="info"] .msg,
-  [data-state="finishing"] .msg:not(:empty) { display: flex; }
+  [data-state="finishing"] .msg:not(:empty),
+  .silent .msg { display: flex; }
+  /* A flat meter says nothing a silent mic hint doesn't; the hint takes its place. */
+  .pill.silent .bars { display: none; }
+  .silent .bang, .silent .msg { order: 1; }
+  .silent .timer, .silent .stop { order: 2; }
   [data-state="finishing"] .msg { color: #a0a0a0; }
 
   @media (prefers-reduced-motion: reduce) {

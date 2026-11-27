@@ -41,6 +41,10 @@ fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
 
+pub fn exists() -> bool {
+    settings_path().exists()
+}
+
 pub fn load() -> Settings {
     fs::read_to_string(settings_path())
         .ok()

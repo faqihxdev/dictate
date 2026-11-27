@@ -75,19 +75,43 @@ fn reveal(w: &tauri::WebviewWindow) {
     }
 }
 
-/// Sizes Settings to its content, capped to the screen, then shows it.
+/// Sizes Settings to its content, capped to the screen, then shows it. The page
+/// reports CSS pixels and its viewport height; enlarged text makes CSS pixels
+/// larger than window pixels, so the ratio converts between them.
 #[tauri::command]
-fn fit_settings(app: AppHandle, height: f64) {
+fn fit_settings(app: AppHandle, height: f64, viewport: f64) {
     let Some(w) = app.get_webview_window("settings") else { return };
+    let (Ok(inner), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
     let screen = w
         .current_monitor()
         .ok()
         .flatten()
-        .map(|m| m.work_area().size.height as f64 / m.scale_factor())
-        .unwrap_or(800.0);
-    let height = height.clamp(200.0, screen - 80.0);
-    let _ = w.set_size(tauri::LogicalSize::new(360.0, height));
+        .map(|m| m.work_area().size.height as f64)
+        .unwrap_or(1200.0);
+    let wanted = inner.height as f64 * height / viewport.max(1.0);
+    let physical = wanted.clamp(200.0 * scale, screen - 80.0 * scale);
+    let _ = w.set_size(tauri::PhysicalSize::new(inner.width as f64, physical));
     reveal(&w);
+}
+
+/// Opens the system page that fixes a microphone problem: privacy or sound.
+#[tauri::command]
+fn open_system_settings(page: String) -> Result<(), String> {
+    #[cfg(windows)]
+    let (program, url) = (
+        "explorer.exe",
+        if page == "privacy" { "ms-settings:privacy-microphone" } else { "ms-settings:sound" },
+    );
+    #[cfg(target_os = "macos")]
+    let (program, url) = (
+        "/usr/bin/open",
+        if page == "privacy" {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        } else {
+            "x-apple.systempreferences:com.apple.preference.sound?input"
+        },
+    );
+    std::process::Command::new(program).arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn open_dictionary_file(state: &AppState) -> Result<(), String> {
@@ -189,13 +213,19 @@ fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
     let previous = state.shared.settings.read().unwrap().clone();
-    if previous.launch_at_login != settings.launch_at_login {
-        apply_autostart(&app, settings.launch_at_login)?;
+    // Compare with what the OS actually does, which the user may have changed there.
+    let effective = app.autolaunch().is_enabled().unwrap_or(previous.launch_at_login);
+    let startup_changed = effective != settings.launch_at_login;
+    if startup_changed {
+        apply_autostart(&app, settings.launch_at_login).map_err(|_| {
+            "Couldn't change the startup setting. Try again".to_string()
+        })?;
     }
     if settings::save(&settings).is_err() {
-        // Keep Windows or macOS in step with what is still saved.
-        let _ = apply_autostart(&app, previous.launch_at_login);
-        return Err("Couldn't save settings".into());
+        if startup_changed {
+            let _ = apply_autostart(&app, effective);
+        }
+        return Err("Couldn't save settings. Try again".into());
     }
     if previous.microphone != settings.microphone {
         state.audio.use_device(settings.microphone.clone());
@@ -352,6 +382,7 @@ pub fn run() {
             open_key_page,
             close_settings,
             fit_settings,
+            open_system_settings,
             list_microphones,
             open_dictionary,
             overlay_pill,
@@ -359,7 +390,11 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+            let first_run = !settings::exists();
             let saved = settings::load();
+            if first_run {
+                let _ = settings::save(&saved);
+            }
             let dict = dictionary::Store::new(settings::data_dir().join("dictionary.txt"));
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -381,7 +416,10 @@ pub fn run() {
             tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio.clone(), rx));
             sync::start(shared.clone());
             app.manage(AppState { shared, events, audio });
-            let _ = apply_autostart(&handle, saved.launch_at_login);
+            // Only on first run: afterwards Windows' own startup switch is respected.
+            if first_run {
+                let _ = apply_autostart(&handle, saved.launch_at_login);
+            }
 
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
@@ -402,7 +440,10 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "settings" => show_settings(app),
                     "dictionary" => {
-                        let _ = open_dictionary_file(&app.state::<AppState>());
+                        let state = app.state::<AppState>();
+                        if open_dictionary_file(&state).is_err() {
+                            let _ = state.events.send(controller::Event::Fail("Couldn't open the dictionary".into()));
+                        }
                     }
                     "quit" => app.exit(0),
                     _ => {}

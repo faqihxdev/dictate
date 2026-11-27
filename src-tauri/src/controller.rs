@@ -53,6 +53,8 @@ pub enum Event {
     Stop,
     Cancel,
     AudioError(String),
+    /// A failure from outside a dictation, such as the tray menu.
+    Fail(String),
     Timer,
 }
 
@@ -73,6 +75,8 @@ pub struct Problem {
     /// "key" or "mic": the Settings section it belongs to.
     pub area: &'static str,
     pub text: String,
+    /// The system settings page that fixes it: "privacy" or "sound".
+    pub fix: Option<&'static str>,
 }
 
 impl Shared {
@@ -101,7 +105,12 @@ impl Shared {
     }
 
     fn set_problem(&self, area: &'static str, text: &str) {
-        *self.problem.lock().unwrap() = Some(Problem { area, text: text.into() });
+        let fix = match (area, text.contains("blocking")) {
+            ("mic", true) => Some("privacy"),
+            ("mic", false) => Some("sound"),
+            _ => None,
+        };
+        *self.problem.lock().unwrap() = Some(Problem { area, text: text.into(), fix });
     }
 
     /// Drop the ready connection, e.g. after the dictionary or key changes.
@@ -235,6 +244,10 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                 Phase::TapPending(_) => {
                     phase = Phase::HandsFree(Instant::now());
                     ignore_next_up = true;
+                    // A second tick confirms hands-free without looking.
+                    if ctx.shared.settings.read().unwrap().sounds {
+                        sounds::start();
+                    }
                     ctx.show("handsfree", None);
                 }
                 Phase::HandsFree(_) => {
@@ -284,10 +297,14 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
             },
             Event::Key(Key::Escape) | Event::Cancel => {
                 if let Some(r) = rec.take() {
+                    if ctx.shared.settings.read().unwrap().sounds {
+                        sounds::cancel();
+                    }
                     cancel(&ctx, r);
                 }
                 phase = Phase::Idle;
             }
+            Event::Fail(message) => ctx.fail(message, 3000),
             Event::AudioError(message) => {
                 log_error(&anyhow::anyhow!("microphone: {message}"), Duration::ZERO, None);
                 let (flash, detail) = friendly_audio(&message);
@@ -322,6 +339,12 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         crate::show_settings(&ctx.app);
         return None;
     };
+    // Recording with a key Gemini already rejected would only lose the speech.
+    if ctx.shared.problem().is_some_and(|p| p.area == "key") {
+        ctx.fail("Replace your Gemini key in Settings", 3000);
+        crate::show_settings(&ctx.app);
+        return None;
+    }
     if ctx.shared.settings.read().unwrap().sounds {
         sounds::start();
     }
@@ -471,24 +494,30 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Err(e)) => return ctx.fail(friendly(&e), 3000),
             Err(_) => return ctx.fail("Something went wrong. Try again", 2500),
         };
+        // A transcript means the key and the mic both work again.
+        ctx.shared.clear_problem("key");
+        if !rec.mic_lost {
+            ctx.shared.clear_problem("mic");
+        }
         let dict = ctx.shared.dict.current();
         let outcome = tokio::task::spawn_blocking(move || {
             let mut text = dict.apply(&text);
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
-            let outcome = if paste::foreground().same_window(&target) {
-                paste::paste(&text, &target)
-            } else {
+            let moved = !paste::foreground().same_window(&target);
+            let outcome = if moved {
                 paste::copy(&text).map(|_| paste::Outcome::CopiedOnly)
+            } else {
+                paste::paste(&text, &target)
             };
             // If the paste itself failed, the text should still end up somewhere.
             let outcome = outcome.or_else(|_| paste::copy(&text).map(|_| paste::Outcome::CopiedOnly));
-            (target, text, outcome)
+            (target, text, outcome, moved)
         })
         .await;
 
-        let Ok((target, text, outcome)) = outcome else { return };
+        let Ok((target, text, outcome, moved)) = outcome else { return };
         let total_ms = released.elapsed().as_millis();
         let words = text.split_whitespace().count();
         let count = if words == 1 { "1 word".to_string() } else { format!("{words} words") };
@@ -502,6 +531,8 @@ fn finish(ctx: &Ctx, rec: Recording) {
                 let generation = ctx.show("done", Some(count));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
+            // Focus moved, so the shortcut for the original app may be wrong.
+            Ok(paste::Outcome::CopiedOnly) if moved => ctx.flash("Copied to clipboard", 3000),
             Ok(paste::Outcome::CopiedOnly) => ctx.flash(format!("Copied. Press {} to paste", target.paste_shortcut()), 3500),
             Err(_) => ctx.fail("Couldn't paste. Try again", 2500),
         }
@@ -560,13 +591,13 @@ fn friendly_audio(message: &str) -> (String, String) {
         let detail = if mac {
             "macOS is blocking the microphone. Allow Dictate in System Settings › Privacy & Security › Microphone."
         } else {
-            "Windows is blocking the microphone. Turn on microphone access for desktop apps in Settings › Privacy & security › Microphone."
+            "Windows is blocking the microphone. Turn on microphone access for desktop apps in Windows Settings › Privacy & security › Microphone."
         };
         (format!("Mic blocked. Check {} privacy", if mac { "macOS" } else { "Windows" }), detail.into())
     } else if lower.contains("no longer available") || lower.contains("not available") {
-        ("Mic disconnected. Check Settings".into(), "The microphone disconnected. Plug it back in or pick another one.".into())
+        ("Mic disconnected. Pick one in Settings".into(), "The microphone disconnected. Plug it back in or pick another one.".into())
     } else {
-        ("Can't open the mic. Check Settings".into(), "The microphone couldn't be opened. Pick another one, or check that no other app holds it.".into())
+        ("Mic unavailable. Pick one in Settings".into(), "The microphone couldn't be opened. Pick another one, or check that no other app holds it.".into())
     }
 }
 
@@ -582,24 +613,37 @@ fn short_term(term: &str) -> String {
 
 fn add_selection(ctx: &Ctx) {
     let (app, shared, audio) = (ctx.app.clone(), ctx.shared.clone(), ctx.audio.clone());
+    let started = shared.recording.load(Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         let selection = tokio::task::spawn_blocking(paste::read_selection).await.ok().flatten();
         let ctx = Ctx { app, shared, audio };
+        // A dictation that began meanwhile owns the pill.
+        let quiet = ctx.shared.recording.load(Ordering::SeqCst) != started;
         let Some(raw) = selection else {
-            return ctx.fail("Select a word first", 1600);
+            if !quiet {
+                ctx.fail("Select a word first", 1600);
+            }
+            return;
         };
         let term = raw
             .trim()
             .trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')'))
             .to_string();
         if term.is_empty() || term.contains('\n') || term.chars().count() > 60 || term.split_whitespace().count() > 5 {
-            return ctx.fail("Select a short word or name", 1800);
-        }
-        match ctx.shared.dict.add_term(&term) {
-            Ok(true) => {
-                ctx.shared.invalidate_warm();
-                ctx.ok(format!("Added “{}”", short_term(&term)), 1600);
+            if !quiet {
+                ctx.fail("Select a short word or name", 1800);
             }
+            return;
+        }
+        let added = ctx.shared.dict.add_term(&term);
+        if matches!(added, Ok(true)) {
+            ctx.shared.invalidate_warm();
+        }
+        if quiet {
+            return;
+        }
+        match added {
+            Ok(true) => ctx.ok(format!("Added “{}”", short_term(&term)), 1600),
             Ok(false) => ctx.flash("Already in your dictionary", 1600),
             Err(_) => ctx.fail("Couldn't save the dictionary", 2500),
         }

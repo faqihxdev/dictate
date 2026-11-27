@@ -30,7 +30,11 @@
   small { display: block; color: var(--muted); font-size: 12px; }
   .status { font-size: 12px; color: var(--muted); margin: 6px 0 0; user-select: text; }
   .status.error { color: #fff; }
-  .status.error::before { content: "! "; font-weight: 700; }
+  /* The same "!" disc the overlay uses for errors. */
+  .status.error::before {
+    content: "!"; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
+    border-radius: 50%; background: #fff; color: #000; font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
+  }
 
   .key { display: flex; flex-wrap: wrap; gap: 6px; }
   input[type=password], select {
@@ -54,7 +58,7 @@
   button:hover:not(:disabled) { background: var(--button-hover); }
   button:active:not(:disabled) { background: #2e2e2e; }
   button:disabled { opacity: .45; cursor: default; }
-  button.primary { background: #fff; color: #000; border-color: #fff; }
+  button.primary:not(:disabled) { background: #fff; color: #000; border-color: #fff; }
   button.primary:hover:not(:disabled) { background: #d9d9d9; }
   button.link {
     all: unset; display: inline-flex; align-items: center; min-height: 24px; margin-top: 2px;
@@ -91,7 +95,7 @@
     .switch i::after { background: CanvasText; forced-color-adjust: none; }
     .switch input:checked + i { background: Highlight; border-color: Highlight; }
     .switch input:checked + i::after { background: HighlightText; }
-    .status.error::before { forced-color-adjust: none; }
+    .status.error::before { background: CanvasText; color: Canvas; forced-color-adjust: none; }
   }
 </style>
 </head>
@@ -126,6 +130,7 @@
     <h2 id="micTitle"><label for="mic">Microphone</label></h2>
     <div class="select"><select id="mic" aria-describedby="micStatus"></select></div>
     <p id="micStatus" class="status" role="status" hidden></p>
+    <button id="micFix" class="link" hidden></button>
   </section>
 
   <section aria-labelledby="dictTitle">

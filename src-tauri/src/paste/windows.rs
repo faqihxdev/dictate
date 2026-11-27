@@ -12,7 +12,7 @@ use windows::{
                 GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
                 KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_SHIFT,
             },
-            WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+            WindowsAndMessaging::{GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO},
         },
     },
 };
@@ -108,7 +108,14 @@ pub fn foreground() -> Target {
     unsafe {
         let hwnd = GetForegroundWindow();
         let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let thread = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        // The focused control inside the window, where the app exposes one.
+        let mut gui = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let focus = if GetGUIThreadInfo(thread, &mut gui).is_ok() && !gui.hwndFocus.is_invalid() {
+            gui.hwndFocus
+        } else {
+            hwnd
+        };
         let mut app = String::new();
         let mut elevated = false;
         if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
@@ -123,6 +130,6 @@ pub fn foreground() -> Target {
             elevated = !we_are_elevated && token_elevated(process).unwrap_or(true);
             let _ = CloseHandle(process);
         }
-        Target { app, window: hwnd.0 as usize, elevated }
+        Target { app, window: focus.0 as usize, elevated }
     }
 }

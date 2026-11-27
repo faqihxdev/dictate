@@ -1,5 +1,6 @@
 //! Very quiet ticks, synthesised once and played from memory: a high one on
-//! start, a lower one on stop, and a falling pair when something fails.
+//! start (twice for hands-free), a lower one on stop, a soft low one on cancel,
+//! and a falling pair when something fails.
 
 use std::sync::OnceLock;
 
@@ -91,6 +92,13 @@ mod platform {
 static START: OnceLock<platform::Sound> = OnceLock::new();
 static STOP: OnceLock<platform::Sound> = OnceLock::new();
 static ERROR: OnceLock<platform::Sound> = OnceLock::new();
+
+static CANCEL: OnceLock<platform::Sound> = OnceLock::new();
+
+/// A soft, low tick when a dictation is thrown away.
+pub fn cancel() {
+    CANCEL.get_or_init(|| platform::Sound::new(tick(587.0, 40, 0.07))).play();
+}
 
 pub fn error() {
     ERROR

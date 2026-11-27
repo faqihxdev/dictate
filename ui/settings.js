@@ -30,7 +30,7 @@ function setStatus(el, text, error = false) {
 function renderKey() {
   const store = view.mac ? "Saved on this Mac" : "Saved in Windows Credential Manager";
   const problem = view.problem?.area === "key" ? { text: view.problem.text, error: true } : null;
-  const message = keyMessage ?? problem;
+  const message = checkingKey ? { text: "Checking the key with Gemini…" } : (keyMessage ?? problem);
   const error = message?.error ?? false;
   setStatus(keyStatus, message?.text ?? (view.has_key ? store : "Dictate needs a Gemini API key to transcribe."), error);
   keyInput.setAttribute("aria-invalid", String(error));
@@ -44,7 +44,7 @@ function renderKey() {
 function renderDictionary() {
   const n = view.dictionary_terms;
   $("dictCount").textContent = n === 0 ? "No entries yet" : n === 1 ? "1 entry" : `${n} entries`;
-  $("dictSync").textContent = n === 0 ? "Select a word anywhere and press Ctrl + Caps Lock to add it" : view.sync;
+  $("dictSync").textContent = n === 0 ? "Select a word anywhere and press Ctrl + Caps Lock to add it" : view.sync;
 }
 
 function renderToggles() {
@@ -80,9 +80,21 @@ const micLabel = (name) => {
 const fit = (label, max = 38) =>
   label && label.length > max ? `${label.slice(0, max - 13).trimEnd()}…${label.slice(-12).trimStart()}` : label;
 
+const micFix = $("micFix");
+
+function renderMicFix() {
+  const page = view.problem?.area === "mic" ? view.problem.fix : !mic.disabled ? null : "sound";
+  micFix.hidden = !page;
+  if (!page) return;
+  micFix.dataset.page = page;
+  micFix.textContent = page === "privacy"
+    ? (view.mac ? "Open microphone privacy settings" : "Open Windows microphone privacy settings")
+    : (view.mac ? "Open Sound settings" : "Open Windows Sound settings");
+}
+
 async function refreshMics(force = false) {
   const { default: fallback, devices } = await invoke("list_microphones");
-  const ids = devices.map((d) => d.id).join("|");
+  const ids = `${fallback}|${devices.map((d) => d.id).join("|")}`;
   if (!force && ids === micIds) return;
   micIds = ids;
   const chosen = wanted.microphone ?? "";
@@ -91,6 +103,7 @@ async function refreshMics(force = false) {
     mic.replaceChildren(new Option("No microphone found"));
     mic.disabled = true;
     setStatus(micStatus, problem || (view.mac ? "Connect a microphone, or check Sound in System Settings." : "Plug in a microphone, or check Sound settings in Windows."), Boolean(problem));
+    renderMicFix();
     return;
   }
   mic.disabled = false;
@@ -117,22 +130,25 @@ function describeMic(problem = "", fallback = null) {
   if (fallback !== null) text = `Using ${micLabel(fallback) ?? "the system default"} until it's plugged back in.`;
   else if (full && micLabel(full) !== selected.label.replace(/^System default \((.*)\)$/, "$1")) text = full;
   setStatus(micStatus, problem || text, Boolean(problem));
+  renderMicFix();
 }
 
 let saving = Promise.resolve();
 
-// Queues a save of the current `wanted`. On failure the controls return to `confirmed`.
-function save(onError) {
+// Queues a save of the current `wanted`. If it fails, only the fields this change
+// touched go back to their saved values; later changes are kept.
+function save(fields, onError) {
   saving = saving.then(async () => {
     const next = { ...wanted };
     try {
       await invoke("save_settings", { settings: next });
       confirmed = next;
-      setStatus(optionsStatus, "");
+      return true;
     } catch (e) {
-      wanted = { ...confirmed };
+      for (const f of fields) wanted[f] = confirmed[f];
       renderToggles();
       onError(String(e));
+      return false;
     }
   });
   return saving;
@@ -140,8 +156,9 @@ function save(onError) {
 
 for (const t of toggles) {
   t.addEventListener("change", () => {
-    wanted[t.dataset.setting] = t.checked;
-    save((message) => setStatus(optionsStatus, message, true));
+    const field = t.dataset.setting;
+    wanted[field] = t.checked;
+    save([field], (message) => setStatus(optionsStatus, message, true)).then((ok) => ok && setStatus(optionsStatus, ""));
   });
 }
 
@@ -149,9 +166,18 @@ mic.addEventListener("change", () => {
   const option = mic.selectedOptions[0];
   wanted.microphone = mic.value || null;
   wanted.microphone_name = mic.value ? option.dataset.full || option.label : null;
-  if (view.problem?.area === "mic") view.problem = null;
-  save((message) => setStatus(micStatus, message, true)).then(() => refreshMics(true));
+  save(["microphone", "microphone_name"], () => {}).then(async (ok) => {
+    if (ok && view.problem?.area === "mic") view.problem = null;
+    await refreshMics(true);
+    if (!ok) setStatus(micStatus, "Couldn't switch microphones. Try again", true);
+  });
 });
+
+micFix.addEventListener("click", () =>
+  invoke("open_system_settings", { page: micFix.dataset.page }).catch(() =>
+    setStatus(micStatus, "Couldn't open system settings", true),
+  ),
+);
 
 keyInput.addEventListener("input", () => {
   if (keyMessage?.error) keyMessage = null;
@@ -173,7 +199,7 @@ async function submitKey() {
   }
   checkingKey = false;
   renderKey();
-  if (keyMessage?.error) keyInput.focus();
+  keyInput.focus();
 }
 
 saveKey.addEventListener("click", submitKey);
@@ -189,7 +215,7 @@ getKey.addEventListener("click", () =>
 $("openDict").addEventListener("click", () =>
   invoke("open_dictionary")
     .then(() => setStatus(dictStatus, ""))
-    .catch((e) => setStatus(dictStatus, `Couldn't open the dictionary: ${e}`, true)),
+    .catch(() => setStatus(dictStatus, "Couldn't open the dictionary in a text editor. Try again", true)),
 );
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.defaultPrevented) invoke("close_settings");
@@ -199,20 +225,32 @@ document.addEventListener("keydown", (e) => {
 setInterval(async () => {
   if (document.hidden) return;
   const next = await invoke("get_settings");
+  const problemChanged = JSON.stringify(next.problem) !== JSON.stringify(view.problem);
   view = { ...view, ...next, settings: view.settings };
   renderDictionary();
-  await refreshMics();
+  if (problemChanged) {
+    keyMessage = null;
+    renderKey();
+  }
+  await refreshMics(problemChanged);
 }, 5000);
 
 // The window takes its content's height, so nothing scrolls at any text size.
+// It first sizes once everything has loaded, so it opens at its final height.
 let fitted = 0;
-new ResizeObserver(() => {
+let loaded = false;
+function fitWindow() {
+  if (!loaded) return;
   const height = Math.ceil(document.body.getBoundingClientRect().height);
   if (Math.abs(height - fitted) > 1) {
     fitted = height;
-    invoke("fit_settings", { height });
+    invoke("fit_settings", { height, viewport: window.innerHeight });
   }
-}).observe(document.body);
+}
+new ResizeObserver(fitWindow).observe(document.body);
 
 window.addEventListener("focus", refresh);
-refresh();
+refresh().finally(() => {
+  loaded = true;
+  fitWindow();
+});
