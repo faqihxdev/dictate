@@ -12,6 +12,7 @@
       {
         "label": "overlay",
         "url": "overlay.html",
+        "title": "Dictate",
         "width": 280,
         "height": 56,
         "transparent": true,

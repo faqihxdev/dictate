@@ -55,6 +55,10 @@ pub fn show_settings(app: &AppHandle) {
         .background_color(Color(0, 0, 0, 255));
     #[cfg(windows)]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
+    // Tauri's default macOS title bar lets the content view run under it, so a
+    // content-sized window would cut off the page's last 32 pt.
+    #[cfg(target_os = "macos")]
+    let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
     if let Ok(w) = builder.build() {
         // Shown anyway if the page never reports its height.
         tauri::async_runtime::spawn(async move {
@@ -513,6 +517,9 @@ pub fn run() {
         .run(|_app, event| match event {
             RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
             RunEvent::Exit => hotkey::shutdown(),
+            // Opened again from Finder, Spotlight or Launchpad while running.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => show_settings(_app),
             _ => {}
         });
 }
