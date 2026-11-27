@@ -37,34 +37,51 @@
 
   .timer { color: #a0a0a0; font-variant-numeric: tabular-nums; flex: none; }
   .timer.ending { color: #fff; }
-  .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; line-height: 16px; }
+  .msg { display: flex; min-width: 0; white-space: nowrap; line-height: 16px; }
+  .msg > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .msg > .fixed { flex: none; }
   .check { width: 10px; height: 10px; flex: none; }
+  .bang {
+    width: 14px; height: 14px; flex: none; border-radius: 50%; background: #fff; color: #000;
+    font: 700 10px/14px "Segoe UI", system-ui, sans-serif; text-align: center;
+  }
   .btn {
     all: unset; box-sizing: border-box; width: 24px; height: 24px; flex: none; border-radius: 50%;
     display: grid; place-items: center; background: #1c1c1c; color: #c8c8c8;
   }
   .btn:hover { background: #2e2e2e; color: #fff; }
   .btn:active { background: #3a3a3a; }
-  .btn:focus-visible { outline: 1px solid #fff; outline-offset: 1px; }
+  .btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
   .btn svg { width: 9px; height: 9px; }
   .stop { background: #fff; color: #000; }
   .stop:hover { background: #d9d9d9; color: #000; }
   .stop:active { background: #bfbfbf; }
   .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  .bars, .dots, .timer, .msg, .btn, .check { display: none; }
+  .bars, .dots, .timer, .msg, .btn, .check, .bang { display: none; }
   [data-state="listening"] .bars,
   [data-state="handsfree"] .bars,
   [data-state="handsfree"] .timer,
   [data-state="finishing"] .dots { display: flex; }
   [data-state="handsfree"] .btn { display: grid; }
-  [data-state="done"] .check { display: block; }
+  [data-state="done"] .check,
+  [data-tone="ok"] .check,
+  [data-tone="error"] .bang { display: block; }
   [data-state="done"] .msg,
-  [data-state="info"] .msg { display: block; }
+  [data-state="info"] .msg,
+  [data-state="finishing"] .msg:not(:empty) { display: flex; }
+  [data-state="finishing"] .msg { color: #a0a0a0; }
 
   @media (prefers-reduced-motion: reduce) {
     .pill, .dots i { animation: none; }
     .pill, .bars i { transition: none; }
+  }
+  @media (forced-colors: active) {
+    .pill { border-color: CanvasText; }
+    .bars i, .dots i { background: CanvasText; forced-color-adjust: none; }
+    .check path { stroke: CanvasText; }
+    .bang { background: CanvasText; color: Canvas; forced-color-adjust: none; }
+    .btn { border: 1px solid ButtonText; }
   }
 </style>
 </head>
@@ -80,6 +97,7 @@
       <svg viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor"/></svg>
     </button>
     <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="bang" aria-hidden="true">!</span>
     <svg class="check" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.3 2.3L8.5 2.8" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="msg" class="msg"></span>
   </div>

@@ -67,10 +67,12 @@ pub fn send_copy() {
 }
 
 pub fn foreground() -> Target {
-    let app = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+    let app = front
+        .as_ref()
         .and_then(|a| a.bundleIdentifier())
         .map(|id| id.to_string().to_lowercase())
         .unwrap_or_default();
-    Target { app, elevated: false }
+    let window = front.map(|a| a.processIdentifier() as usize).unwrap_or(0);
+    Target { app, window, elevated: false }
 }

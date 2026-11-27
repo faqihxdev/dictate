@@ -2,6 +2,11 @@
 //! was typing in. On Windows it is a WS_EX_NOACTIVATE window shown with
 //! SWP_NOACTIVATE; on macOS it is a non-activating panel.
 
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
+
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
@@ -15,6 +20,9 @@ pub struct View {
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// "ok" or "error": a check or "!" beside the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<&'static str>,
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -31,16 +39,53 @@ pub fn init(app: &AppHandle) {
 pub fn show(app: &AppHandle, view: View) {
     let Some(w) = window(app) else { return };
     let _ = app.emit_to("overlay", "overlay", view.clone());
-    let interactive = view.state == "handsfree";
-    let _ = w.set_ignore_cursor_events(!interactive);
+    let generation = TRACKING.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = w.set_ignore_cursor_events(true);
+    if view.state == "handsfree" {
+        track_cursor(w.clone(), generation);
+    }
     platform::show(&w);
 }
 
 pub fn hide(app: &AppHandle) {
     let Some(w) = window(app) else { return };
-    let _ = app.emit_to("overlay", "overlay", View { state: "hidden", text: None });
+    let _ = app.emit_to("overlay", "overlay", View { state: "hidden", text: None, tone: None });
+    TRACKING.fetch_add(1, Ordering::SeqCst);
     let _ = w.set_ignore_cursor_events(true);
     platform::hide(&w);
+}
+
+/// Bumped on every overlay change, so only the newest tracker keeps running.
+static TRACKING: AtomicU64 = AtomicU64::new(0);
+/// The pill's bounds inside the overlay window in CSS px, as the page reports them.
+static PILL: Mutex<Option<[f64; 4]>> = Mutex::new(None);
+
+pub fn set_pill(rect: [f64; 4]) {
+    *PILL.lock().unwrap() = Some(rect);
+}
+
+/// The window is click-through except while the cursor is over the pill, so the
+/// transparent area around the hands-free buttons never swallows clicks.
+fn track_cursor(w: WebviewWindow, generation: u64) {
+    tauri::async_runtime::spawn(async move {
+        let mut catching = false;
+        while TRACKING.load(Ordering::SeqCst) == generation {
+            let over = (|| {
+                let cursor = w.app_handle().cursor_position().ok()?;
+                let origin = w.outer_position().ok()?;
+                let scale = w.scale_factor().ok()?;
+                let [x, y, width, height] = PILL.lock().unwrap().unwrap_or([0.0, 0.0, WIDTH, HEIGHT]);
+                let (cx, cy) = ((cursor.x - origin.x as f64) / scale, (cursor.y - origin.y as f64) / scale);
+                Some(cx >= x && cx <= x + width && cy >= y && cy <= y + height)
+            })()
+            .unwrap_or(false);
+            if over != catching {
+                catching = over;
+                let _ = w.set_ignore_cursor_events(!over);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    });
 }
 
 pub fn level(app: &AppHandle, value: f32) {

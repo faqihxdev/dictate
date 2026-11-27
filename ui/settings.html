@@ -34,10 +34,11 @@
 
   .key { display: flex; flex-wrap: wrap; gap: 6px; }
   input[type=password], select {
-    height: 30px; border-radius: 6px; border: 1px solid var(--field-line);
+    min-height: 30px; border-radius: 6px; border: 1px solid var(--field-line);
     background: var(--field); color: var(--text); outline: none;
   }
-  input[type=password] { flex: 1 1 160px; min-width: 0; padding: 0 10px; font: 12px ui-monospace, "Cascadia Mono", monospace; color: #fff; }
+  input[type=password] { flex: 1 1 160px; min-width: 0; padding: 4px 10px; font: 12px ui-monospace, "Cascadia Mono", monospace; color: #fff; }
+  input::placeholder { color: var(--muted); opacity: 1; }
   input[aria-invalid=true] { border-color: #fff; }
   .select { position: relative; }
   .select::after { content: ""; position: absolute; right: 12px; top: 11px; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
@@ -47,17 +48,21 @@
   option { background: var(--field); color: var(--text); }
 
   button {
-    height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #333;
-    background: var(--button); color: var(--text); font: inherit; cursor: pointer;
+    min-height: 30px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--field-line);
+    background: var(--button); color: var(--text); font: inherit; line-height: 1.2; cursor: pointer;
   }
   button:hover:not(:disabled) { background: var(--button-hover); }
   button:active:not(:disabled) { background: #2e2e2e; }
   button:disabled { opacity: .45; cursor: default; }
   button.primary { background: #fff; color: #000; border-color: #fff; }
   button.primary:hover:not(:disabled) { background: #d9d9d9; }
-  button.link { all: unset; color: #fff; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: 12px; border-radius: 2px; }
+  button.link {
+    all: unset; display: inline-flex; align-items: center; min-height: 24px; margin-top: 2px;
+    color: #fff; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-size: 12px; border-radius: 2px;
+  }
   button.link:hover { text-decoration-thickness: 2px; }
-  :is(button, input, select):focus-visible, .switch input:focus-visible + i { outline: 1px solid var(--focus); outline-offset: 2px; }
+  :is(button, input, select):focus-visible, .switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+  input[aria-invalid=true]:focus-visible { outline-offset: 3px; }
 
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; cursor: pointer; }
   .row:first-of-type { padding-top: 0; }
@@ -72,7 +77,12 @@
   .row:hover .switch i { border-color: #8a8a8a; }
 
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 12px; }
-  dt { color: #fff; white-space: nowrap; } dd { margin: 0; color: var(--muted); }
+  dt { color: #fff; } dd { margin: 0; color: var(--muted); }
+  /* Enlarged text narrows the page: stack each shortcut above its meaning. */
+  @media (max-width: 300px) {
+    dl { grid-template-columns: 1fr; gap: 2px; }
+    dd { margin-bottom: 6px; }
+  }
   kbd { font: 11px ui-monospace, "Cascadia Mono", monospace; padding: 1px 5px; border: 1px solid #3a3a3a; border-radius: 4px; color: var(--text); }
 
   @media (prefers-reduced-motion: reduce) { .switch i, .switch i::after { transition: none; } }
@@ -87,7 +97,7 @@
 </head>
 <body>
   <h1>Dictate</h1>
-  <p class="sub" id="sub">Keeps running in the tray. Click its icon to come back here.</p>
+  <p class="sub" id="sub">Runs in the tray. Reopen it from Start or the tray.</p>
 
   <section aria-labelledby="keyTitle">
     <h2 id="keyTitle"><label for="key">Gemini API key</label></h2>
@@ -122,6 +132,7 @@
     <h2 id="dictTitle">Dictionary</h2>
     <div class="row static"><span><span id="dictCount"></span><small id="dictSync"></small></span>
       <button id="openDict" aria-label="Edit dictionary">Edit</button></div>
+    <p id="dictStatus" class="status" role="status" hidden></p>
   </section>
 
   <section aria-labelledby="keysTitle">

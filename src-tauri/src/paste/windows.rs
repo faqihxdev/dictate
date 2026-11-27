@@ -123,6 +123,6 @@ pub fn foreground() -> Target {
             elevated = !we_are_elevated && token_elevated(process).unwrap_or(true);
             let _ = CloseHandle(process);
         }
-        Target { app, elevated }
+        Target { app, window: hwnd.0 as usize, elevated }
     }
 }

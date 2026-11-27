@@ -44,7 +44,8 @@ pub fn show_settings(app: &AppHandle) {
     // Hidden until the page reports its height through fit_settings.
     let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Dictate")
-        .inner_size(360.0, 700.0)
+        // Tall enough that the first measurement never wraps around a scrollbar.
+        .inner_size(360.0, 900.0)
         .visible(false)
         .resizable(false)
         .maximizable(false)
@@ -120,11 +121,17 @@ fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
 
 const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
 
-fn tray_tooltip(has_key: bool) -> &'static str {
-    if has_key {
+fn tray_tooltip(ready: bool) -> &'static str {
+    if ready {
         "Dictate: hold Caps Lock to talk"
     } else {
         "Dictate: add your Gemini key in Settings"
+    }
+}
+
+pub fn set_tray_tooltip(app: &AppHandle, ready: bool) {
+    if let Some(tray) = app.tray_by_id("dictate") {
+        let _ = tray.set_tooltip(Some(tray_tooltip(ready)));
     }
 }
 
@@ -158,6 +165,8 @@ struct SettingsView {
     dictionary_terms: usize,
     sync: String,
     mac: bool,
+    /// Why Settings was opened, if a dictation failed in a way only Settings can fix.
+    problem: Option<controller::Problem>,
 }
 
 #[tauri::command]
@@ -173,15 +182,24 @@ fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
         dictionary_terms: state.shared.dict.current().terms.len(),
         sync: sync::status(),
         mac: cfg!(target_os = "macos"),
+        problem: state.shared.problem(),
     }
 }
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<(), String> {
-    apply_autostart(&app, settings.launch_at_login)?;
-    settings::save(&settings).map_err(|_| "Couldn't save settings".to_string())?;
-    if state.shared.settings.read().unwrap().microphone != settings.microphone {
+    let previous = state.shared.settings.read().unwrap().clone();
+    if previous.launch_at_login != settings.launch_at_login {
+        apply_autostart(&app, settings.launch_at_login)?;
+    }
+    if settings::save(&settings).is_err() {
+        // Keep Windows or macOS in step with what is still saved.
+        let _ = apply_autostart(&app, previous.launch_at_login);
+        return Err("Couldn't save settings".into());
+    }
+    if previous.microphone != settings.microphone {
         state.audio.use_device(settings.microphone.clone());
+        state.shared.clear_problem("mic");
     }
     *state.shared.settings.write().unwrap() = settings;
     state.shared.invalidate_warm();
@@ -207,9 +225,8 @@ async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) ->
     settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|_| "Couldn't save the key".to_string())?;
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
-    if let Some(tray) = app.tray_by_id("dictate") {
-        let _ = tray.set_tooltip(Some(tray_tooltip(true)));
-    }
+    state.shared.clear_problem("key");
+    set_tray_tooltip(&app, true);
     Ok(message.into())
 }
 
@@ -237,6 +254,11 @@ async fn list_microphones() -> Result<audio::Microphones, String> {
 #[tauri::command]
 fn open_dictionary(state: State<AppState>) -> Result<(), String> {
     open_dictionary_file(&state)
+}
+
+#[tauri::command]
+fn overlay_pill(x: f64, y: f64, width: f64, height: f64) {
+    overlay::set_pill([x, y, width, height]);
 }
 
 #[tauri::command]
@@ -332,6 +354,7 @@ pub fn run() {
             fit_settings,
             list_microphones,
             open_dictionary,
+            overlay_pill,
             overlay_action
         ])
         .setup(|app| {

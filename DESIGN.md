@@ -21,3 +21,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **The start tick plays at once**, before the microphone has opened. Starting feels instant; if the microphone then fails, the error tick and message follow.
 - **A dropped connection is retried once, automatically**, with the recorded audio. There is no "retry last dictation" command to learn.
 - **The Windows tray uses the app icon**, which is already black and white.
+- **Errors look different without colour.** Error flashes carry a white "!" disc, successes a check, neutral notices nothing.
+- **A newer recording owns the pill.** If an older dictation finishes while you are recording again, its text is still pasted or copied and logged, but its message isn't shown over the active recording.
+- **The overlay stays one size.** It is a fixed 280×56 window; long or enlarged text ends in an ellipsis rather than growing the pill onto a second line.
+- **Problems Settings can fix are shown there.** A rejected key or a microphone failure is remembered and shown in its Settings section until the user changes the key or the microphone.

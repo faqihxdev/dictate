@@ -28,6 +28,8 @@ pub use windows::tap;
 pub struct Target {
     /// Lowercase exe name on Windows, bundle identifier on macOS.
     pub app: String,
+    /// The foreground window on Windows, the frontmost app's process on macOS.
+    pub window: usize,
     /// The target runs as administrator, so Windows blocks simulated keys.
     pub elevated: bool,
 }
@@ -35,6 +37,19 @@ pub struct Target {
 impl Target {
     pub fn is_terminal(&self) -> bool {
         platform::TERMINALS.contains(&self.app.as_str())
+    }
+
+    pub fn same_window(&self, other: &Target) -> bool {
+        self.app == other.app && self.window == other.window
+    }
+
+    /// The shortcut the user should press to paste into this app by hand.
+    pub fn paste_shortcut(&self) -> &'static str {
+        if cfg!(windows) && self.is_terminal() {
+            "Ctrl+Shift+V"
+        } else {
+            MANUAL_PASTE
+        }
     }
 }
 

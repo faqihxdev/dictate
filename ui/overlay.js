@@ -48,26 +48,55 @@ function frame(now) {
       lastSecond = s;
       const left = HANDS_FREE_MAX_S - s;
       const ending = left <= WARN_S;
-      timer.textContent = ending ? `${Math.max(0, left)}s left` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      const text = ending ? `${Math.max(0, left)}s left` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
       if (ending !== timer.classList.contains("ending")) {
-        timer.classList.toggle("ending", ending);
+        resize(() => {
+          timer.classList.toggle("ending", ending);
+          timer.textContent = text;
+        });
         if (ending) live.textContent = `${WARN_S} seconds left, then it pastes`;
-        fitWidth();
+      } else {
+        timer.textContent = text;
       }
     }
   }
 }
 
-// Eases the pill between its natural widths instead of snapping.
-function fitWidth(wasHidden = false) {
+// Applies a change and eases the pill from its old width to its new one.
+function resize(change, animate = true) {
   const from = pill.getBoundingClientRect().width;
+  change();
   pill.style.width = "";
-  if (wasHidden || reduceMotion.matches || pill.hidden) return;
+  if (!animate || reduceMotion.matches || pill.hidden) return reportPill();
   const to = pill.getBoundingClientRect().width;
-  if (Math.abs(to - from) < 1) return;
+  if (Math.abs(to - from) < 1) return reportPill();
   pill.style.width = `${from}px`;
   pill.getBoundingClientRect();
   pill.style.width = `${to}px`;
+  setTimeout(reportPill, 160);
+}
+
+// Tells the app where the pill is, so only the pill itself catches clicks.
+function reportPill() {
+  if (pill.dataset.state !== "handsfree") return;
+  const r = pill.getBoundingClientRect();
+  invoke("overlay_pill", { x: r.x, y: r.y, width: r.width, height: r.height });
+}
+
+// "Added “Some long term”" keeps its closing quote when the term is cut short.
+function renderText(text) {
+  const quoted = text?.match(/^(.*“)(.+)(”.*)$/);
+  if (!quoted) {
+    const span = document.createElement("span");
+    span.textContent = text ?? "";
+    return text ? [span] : [];
+  }
+  return quoted.slice(1).map((part, i) => {
+    const span = document.createElement("span");
+    span.textContent = part;
+    if (i !== 1) span.className = "fixed";
+    return span;
+  });
 }
 
 function animate(on) {
@@ -79,21 +108,24 @@ function animate(on) {
   }
 }
 
-function setState({ state, text }) {
+function setState({ state, text, tone }) {
   const previous = pill.dataset.state;
   const wasHidden = pill.hidden;
-  pill.dataset.state = state;
-  pill.hidden = state === "hidden";
-  msg.textContent = text || "";
-  msg.title = text || "";
+  resize(() => {
+    pill.dataset.state = state;
+    pill.dataset.tone = tone ?? "";
+    pill.hidden = state === "hidden";
+    msg.replaceChildren(...renderText(text));
+    msg.title = text || "";
+    if (state === "handsfree" && previous !== "handsfree") {
+      timer.classList.remove("ending");
+      timer.textContent = "0:00";
+    }
+  }, !wasHidden);
   if (state !== "hidden") {
-    live.textContent = state === "done" ? `Pasted, ${text}` : SPOKEN[state] ?? text ?? "";
+    const spoken = state === "done" ? `Pasted, ${text}` : tone === "error" ? `Error: ${text}` : text ?? SPOKEN[state];
+    live.textContent = spoken ?? "";
   }
-  if (state === "handsfree" && previous !== "handsfree") {
-    timer.classList.remove("ending");
-    timer.textContent = "0:00";
-  }
-  fitWidth(wasHidden);
   if (state === "listening" && previous !== "handsfree") {
     history.fill(0);
     level = smoothed = 0;

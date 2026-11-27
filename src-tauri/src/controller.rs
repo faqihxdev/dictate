@@ -43,6 +43,10 @@ const HANDS_FREE_MAX: Duration = Duration::from_secs(9 * 60 + 50);
 const WARM_TTL: Duration = Duration::from_secs(45);
 /// Below this RMS (-60 dBFS) the whole time, the microphone sent silence.
 const SILENT: f32 = 0.001;
+/// Finishing usually takes under a second; past this the pill says it's still working.
+const STILL_WORKING_AFTER: Duration = Duration::from_secs(2);
+/// Upper bound on the automatic retry, connection included.
+const RETRY_BUDGET: Duration = Duration::from_secs(15);
 
 pub enum Event {
     Key(Key),
@@ -60,6 +64,15 @@ pub struct Shared {
     overlay_gen: AtomicU64,
     /// Id of the newest recording, so a slow one never touches the next.
     recording: AtomicU64,
+    /// The last problem only Settings can fix, shown there until it's dealt with.
+    problem: Mutex<Option<Problem>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct Problem {
+    /// "key" or "mic": the Settings section it belongs to.
+    pub area: &'static str,
+    pub text: String,
 }
 
 impl Shared {
@@ -71,7 +84,24 @@ impl Shared {
             warm: Mutex::new(None),
             overlay_gen: AtomicU64::new(0),
             recording: AtomicU64::new(0),
+            problem: Mutex::new(None),
         }
+    }
+
+    pub fn problem(&self) -> Option<Problem> {
+        self.problem.lock().unwrap().clone()
+    }
+
+    /// Clears the problem shown in one Settings section once the user acts on it.
+    pub fn clear_problem(&self, area: &str) {
+        let mut problem = self.problem.lock().unwrap();
+        if problem.as_ref().is_some_and(|p| p.area == area) {
+            *problem = None;
+        }
+    }
+
+    fn set_problem(&self, area: &'static str, text: &str) {
+        *self.problem.lock().unwrap() = Some(Problem { area, text: text.into() });
     }
 
     /// Drop the ready connection, e.g. after the dictionary or key changes.
@@ -108,6 +138,8 @@ struct Recording {
     /// Everything recorded, so a dropped connection can be retried.
     tape: Arc<Mutex<Vec<i16>>>,
     cfg: stt::Config,
+    /// The microphone disconnected before the user stopped.
+    mic_lost: bool,
 }
 
 struct Ctx {
@@ -118,22 +150,43 @@ struct Ctx {
 
 impl Ctx {
     fn show(&self, state: &'static str, text: Option<String>) -> u64 {
+        self.show_tone(state, text, None)
+    }
+
+    fn show_tone(&self, state: &'static str, text: Option<String>, tone: Option<&'static str>) -> u64 {
         let generation = self.shared.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        overlay::show(&self.app, View { state, text });
+        overlay::show(&self.app, View { state, text, tone });
         generation
     }
 
-    fn flash(&self, text: impl Into<String>, ms: u64) {
-        let generation = self.show("info", Some(text.into()));
+    fn notice(&self, text: impl Into<String>, ms: u64, tone: Option<&'static str>) {
+        let generation = self.show_tone("info", Some(text.into()), tone);
         hide_later(self.app.clone(), self.shared.clone(), generation, ms);
     }
 
-    /// A flash for something that went wrong, with the error tick.
+    /// A neutral message.
+    fn flash(&self, text: impl Into<String>, ms: u64) {
+        self.notice(text, ms, None);
+    }
+
+    /// Something worked, such as adding a word.
+    fn ok(&self, text: impl Into<String>, ms: u64) {
+        self.notice(text, ms, Some("ok"));
+    }
+
+    /// Something went wrong: a "!" and the error tick.
     fn fail(&self, text: impl Into<String>, ms: u64) {
         if self.shared.settings.read().unwrap().sounds {
             sounds::error();
         }
-        self.flash(text, ms);
+        self.notice(text, ms, Some("error"));
+    }
+
+    /// A failure only Settings can fix: flash it, remember it there, and open Settings.
+    fn fail_in_settings(&self, area: &'static str, flash: &str, detail: &str) {
+        self.shared.set_problem(area, detail);
+        self.fail(flash, 3500);
+        crate::show_settings(&self.app);
     }
 
     fn hide(&self) {
@@ -236,13 +289,23 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                 phase = Phase::Idle;
             }
             Event::AudioError(message) => {
-                if let Some(r) = rec.take() {
-                    cancel(&ctx, r);
-                    phase = Phase::Idle;
-                }
                 log_error(&anyhow::anyhow!("microphone: {message}"), Duration::ZERO, None);
-                ctx.fail(friendly_audio(&message), 3500);
-                crate::show_settings(&ctx.app);
+                let (flash, detail) = friendly_audio(&message);
+                match rec.take() {
+                    // The mic went away mid-dictation: paste what it heard.
+                    Some(mut r) if f32::from_bits(r.peak.load(Ordering::Relaxed)) >= SILENT => {
+                        r.mic_lost = true;
+                        ctx.shared.set_problem("mic", &detail);
+                        finish(&ctx, r);
+                    }
+                    other => {
+                        if let Some(r) = other {
+                            cancel(&ctx, r);
+                        }
+                        ctx.fail_in_settings("mic", &flash, &detail);
+                    }
+                }
+                phase = Phase::Idle;
             }
             Event::Key(Key::AddSelection) => {
                 if matches!(phase, Phase::Idle) {
@@ -317,6 +380,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         id,
         tape,
         cfg: retry_cfg,
+        mic_lost: false,
     })
 }
 
@@ -335,19 +399,31 @@ fn finish(ctx: &Ctx, rec: Recording) {
     if f32::from_bits(rec.peak.load(Ordering::Relaxed)) < SILENT {
         ctx.audio.stop();
         let _ = rec.ctrl.send(stt::Ctrl::Cancel);
-        ctx.fail("No sound. Pick a mic in Settings", 3500);
-        return crate::show_settings(&ctx.app);
+        return ctx.fail_in_settings(
+            "mic",
+            "No sound. Pick a mic in Settings",
+            "No sound came from this microphone. Pick another one, or check that it isn't muted.",
+        );
     }
     let settings = ctx.shared.settings.read().unwrap().clone();
     if settings.sounds {
         sounds::stop();
     }
-    ctx.show("finishing", None);
+    let finishing = ctx.show("finishing", None);
     let released = Instant::now();
     let spoken = rec.started.elapsed();
-    // Text goes to the app the user released in, never one they switched to since.
+    // Text goes to the window the user released in, never one they switched to since.
     let target = paste::foreground();
     let (app, shared, audio) = (ctx.app.clone(), ctx.shared.clone(), ctx.audio.clone());
+
+    // A long wait gets words, so it never looks stuck.
+    let slow = Ctx { app: ctx.app.clone(), shared: ctx.shared.clone(), audio: ctx.audio.clone() };
+    tauri::async_runtime::spawn(async move {
+        sleep(STILL_WORKING_AFTER).await;
+        if slow.shared.overlay_gen.load(Ordering::SeqCst) == finishing {
+            slow.show("finishing", Some("Still working…".into()));
+        }
+    });
 
     tauri::async_runtime::spawn(async move {
         let current = |shared: &Shared| shared.recording.load(Ordering::SeqCst) == rec.id;
@@ -360,8 +436,15 @@ fn finish(ctx: &Ctx, rec: Recording) {
         if let Ok(Err(e)) = &result {
             log_error(e, spoken, rec.warm_age);
             if retryable(e) {
+                if current(&shared) {
+                    let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
+                    ctx.show("finishing", Some("Reconnecting…".into()));
+                }
                 let samples = rec.tape.lock().unwrap().clone();
-                result = Ok(retry(rec.cfg.clone(), samples).await);
+                result = Ok(match tokio::time::timeout(RETRY_BUDGET, retry(rec.cfg.clone(), samples)).await {
+                    Ok(r) => r,
+                    Err(_) => Err(anyhow::anyhow!("Gemini took too long on the retry")),
+                });
                 if let Ok(Err(e)) = &result {
                     log_error(e, spoken, None);
                 }
@@ -376,14 +459,16 @@ fn finish(ctx: &Ctx, rec: Recording) {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
             Ok(Ok(None)) => return,
             _ if !visible => return,
-            Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that", 1500),
-            Ok(Err(e)) => {
-                ctx.fail(friendly(&e), 3000);
-                if e.to_string().contains("API key") {
-                    crate::show_settings(&ctx.app);
-                }
-                return;
+            Ok(Ok(Some(_))) => return ctx.fail("Didn't catch that", 2000),
+            Ok(Err(e)) if e.to_string().contains("API key") => {
+                crate::set_tray_tooltip(&ctx.app, false);
+                return ctx.fail_in_settings(
+                    "key",
+                    "Gemini rejected your API key",
+                    "Gemini rejected this key during your last dictation. Paste a new one.",
+                );
             }
+            Ok(Err(e)) => return ctx.fail(friendly(&e), 3000),
             Err(_) => return ctx.fail("Something went wrong. Try again", 2500),
         };
         let dict = ctx.shared.dict.current();
@@ -392,11 +477,13 @@ fn finish(ctx: &Ctx, rec: Recording) {
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }
-            let outcome = if paste::foreground().app == target.app {
+            let outcome = if paste::foreground().same_window(&target) {
                 paste::paste(&text, &target)
             } else {
                 paste::copy(&text).map(|_| paste::Outcome::CopiedOnly)
             };
+            // If the paste itself failed, the text should still end up somewhere.
+            let outcome = outcome.or_else(|_| paste::copy(&text).map(|_| paste::Outcome::CopiedOnly));
             (target, text, outcome)
         })
         .await;
@@ -404,27 +491,27 @@ fn finish(ctx: &Ctx, rec: Recording) {
         let Ok((target, text, outcome)) = outcome else { return };
         let total_ms = released.elapsed().as_millis();
         let words = text.split_whitespace().count();
-        let visible = current(&ctx.shared);
+        let count = if words == 1 { "1 word".to_string() } else { format!("{words} words") };
+        log_history(&target.app, spoken, transcribed_ms, total_ms, &text);
+        if !current(&ctx.shared) {
+            return;
+        }
         match outcome {
-            Ok(paste::Outcome::Pasted) if visible => {
-                let label = if words == 1 { "1 word".into() } else { format!("{words} words") };
-                let generation = ctx.show("done", Some(label));
+            Ok(paste::Outcome::Pasted) if rec.mic_lost => ctx.fail(format!("Mic lost. Pasted {count}"), 3500),
+            Ok(paste::Outcome::Pasted) => {
+                let generation = ctx.show("done", Some(count));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
-            Ok(paste::Outcome::Pasted) => {}
-            Ok(paste::Outcome::CopiedOnly) => {
-                ctx.fail(format!("Copied. Press {} to paste", paste::MANUAL_PASTE), 3000)
-            }
+            Ok(paste::Outcome::CopiedOnly) => ctx.flash(format!("Copied. Press {} to paste", target.paste_shortcut()), 3500),
             Err(_) => ctx.fail("Couldn't paste. Try again", 2500),
         }
-        log_history(&target.app, spoken, transcribed_ms, total_ms, &text);
     });
 }
 
 /// Errors where a fresh connection is likely to work.
 fn retryable(e: &anyhow::Error) -> bool {
     let text = e.to_string();
-    !text.contains("API key") && !text.contains("too long") && !text.contains("Gemini error")
+    !text.contains("API key") && !text.contains("Gemini error")
 }
 
 /// Sends the whole recording again over a new connection.
@@ -462,24 +549,30 @@ fn friendly(e: &anyhow::Error) -> String {
     }
 }
 
-/// The microphone's own errors are technical; say what to do instead.
-fn friendly_audio(message: &str) -> String {
+/// The microphone's own errors are technical. Returns the flash, and the fuller
+/// explanation Settings shows under the microphone picker.
+fn friendly_audio(message: &str) -> (String, String) {
     let lower = message.to_lowercase();
-    let system = if cfg!(target_os = "macos") { "macOS" } else { "Windows" };
+    let mac = cfg!(target_os = "macos");
     if lower.contains("no microphone") {
-        "No microphone found. Plug one in".into()
+        ("No microphone found. Plug one in".into(), "No microphone is connected. Plug one in, then try again.".into())
     } else if lower.contains("denied") || lower.contains("0x80070005") || lower.contains("permission") {
-        format!("Mic blocked. Check {system} privacy")
+        let detail = if mac {
+            "macOS is blocking the microphone. Allow Dictate in System Settings › Privacy & Security › Microphone."
+        } else {
+            "Windows is blocking the microphone. Turn on microphone access for desktop apps in Settings › Privacy & security › Microphone."
+        };
+        (format!("Mic blocked. Check {} privacy", if mac { "macOS" } else { "Windows" }), detail.into())
     } else if lower.contains("no longer available") || lower.contains("not available") {
-        "Mic disconnected. Check Settings".into()
+        ("Mic disconnected. Check Settings".into(), "The microphone disconnected. Plug it back in or pick another one.".into())
     } else {
-        "Can't open the mic. Check Settings".into()
+        ("Can't open the mic. Check Settings".into(), "The microphone couldn't be opened. Pick another one, or check that no other app holds it.".into())
     }
 }
 
-/// Keeps a dictionary term short enough for the overlay.
+/// Caps a dictionary term for the overlay, which also cuts it to the pill's width.
 fn short_term(term: &str) -> String {
-    const MAX: usize = 22;
+    const MAX: usize = 40;
     if term.chars().count() <= MAX {
         term.to_string()
     } else {
@@ -505,7 +598,7 @@ fn add_selection(ctx: &Ctx) {
         match ctx.shared.dict.add_term(&term) {
             Ok(true) => {
                 ctx.shared.invalidate_warm();
-                ctx.flash(format!("Added “{}”", short_term(&term)), 1600);
+                ctx.ok(format!("Added “{}”", short_term(&term)), 1600);
             }
             Ok(false) => ctx.flash("Already in your dictionary", 1600),
             Err(_) => ctx.fail("Couldn't save the dictionary", 2500),

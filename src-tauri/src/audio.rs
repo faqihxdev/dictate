@@ -134,6 +134,14 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let idle = sink.lock().unwrap().is_none();
+                let dead = stream.as_ref().is_some_and(|(_, dead)| dead.load(Ordering::Relaxed));
+                if dead && !idle {
+                    stream = None;
+                    level.store(0, Ordering::Relaxed);
+                    *sink.lock().unwrap() = None;
+                    on_error("The microphone is no longer available".into());
+                    continue;
+                }
                 if idle && stream.is_some() && last_stop.elapsed() > KEEP_OPEN {
                     stream = None;
                     level.store(0, Ordering::Relaxed);
