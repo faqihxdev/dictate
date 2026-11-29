@@ -21,6 +21,8 @@ use macos as platform;
 use windows as platform;
 
 pub use platform::foreground;
+#[cfg(target_os = "macos")]
+pub use macos::diagnose;
 #[cfg(windows)]
 pub use windows::tap;
 
@@ -111,6 +113,16 @@ pub fn paste(text: &str, target: &Target) -> anyhow::Result<Outcome> {
         });
     }
     Ok(Outcome::Pasted)
+}
+
+/// Reads the text around the cursor in the focused field on a thread of its own,
+/// since a busy app can take a while to answer.
+pub fn read_around() -> tokio::sync::oneshot::Receiver<Option<crate::fit::Around>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    thread::spawn(move || {
+        let _ = tx.send(platform::surroundings());
+    });
+    rx
 }
 
 /// Copies the current selection (the user is holding Ctrl) and restores the clipboard.

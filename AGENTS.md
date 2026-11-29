@@ -23,3 +23,4 @@ Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, rele
 2026-11-29
 
 - Install a Windows build with `Dictate_0.1.0_x64-setup.exe /S /NS`. Without `/NS` the installer puts a shortcut on the owner's desktop, which they don't want; the Start Menu entry stays either way.
+- `dictate --read-around <out-file>` waits 3 s, then writes what a dictation would read around the cursor in the focused field. Use it to check a new app; null means that app doesn't share its text.

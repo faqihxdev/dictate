@@ -26,7 +26,7 @@ tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"]
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "json"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Media_Audio", "Win32_Security", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_System_ProcessStatus", "Win32_Security_Credentials"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Media_Audio", "Win32_Security", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_System_ProcessStatus", "Win32_Security_Credentials", "Win32_System_Com", "Win32_UI_Accessibility"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

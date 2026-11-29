@@ -1,6 +1,7 @@
 mod audio;
 mod controller;
 mod dictionary;
+mod fit;
 mod hotkey;
 mod overlay;
 mod paste;
@@ -395,10 +396,29 @@ fn selftest_from_args() -> Option<i32> {
     }
 }
 
+/// `dictate --read-around <out-file>` waits 3 s for you to click into a field, then
+/// writes what a dictation would see around the cursor there, and how long it took.
+fn read_around_from_args() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == "--read-around")?;
+    let out = args.get(i + 1)?;
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let started = std::time::Instant::now();
+    let target = paste::foreground();
+    let around = paste::read_around().blocking_recv().ok().flatten();
+    let ms = started.elapsed().as_millis();
+    #[cfg(target_os = "macos")]
+    let why = around.is_none().then(paste::diagnose);
+    #[cfg(not(target_os = "macos"))]
+    let why: Option<String> = None;
+    let report = serde_json::json!({ "app": target.app, "ms": ms, "around": around, "why": why });
+    Some(if std::fs::write(out, report.to_string()).is_ok() { 0 } else { 1 })
+}
+
 pub fn run() {
     install_crash_log();
     let _ = rustls::crypto::ring::default_provider().install_default();
-    if let Some(code) = import_from_args().or_else(selftest_from_args) {
+    if let Some(code) = import_from_args().or_else(selftest_from_args).or_else(read_around_from_args) {
         std::process::exit(code);
     }
 

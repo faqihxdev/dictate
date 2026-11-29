@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     audio::Audio,
-    dictionary,
+    dictionary, fit,
     hotkey::{self, Key},
     overlay::{self, View},
     paste, settings,
@@ -50,6 +50,9 @@ const RETRY_BUDGET: Duration = Duration::from_secs(15);
 /// A recording shorter than this without speech is usually a change of mind. A
 /// longer silent one points at the microphone, so Settings opens.
 const SHORT_HOLD: Duration = Duration::from_secs(2);
+/// The text around the cursor is read from release; past this extra wait after the
+/// transcript, the text pastes as Gemini wrote it.
+const AROUND_WAIT: Duration = Duration::from_millis(150);
 /// Hands-free warns with a tick this long before it pastes on its own.
 const CAP_WARNING: Duration = Duration::from_secs(20);
 /// Past this much hands-free speech, Esc or the cancel button asks for a second press.
@@ -514,6 +517,9 @@ fn finish(ctx: &Ctx, rec: Recording) {
     let spoken = rec.started.elapsed();
     // Text goes to the window the user released in, never one they switched to since.
     let target = paste::foreground();
+    // Read while Gemini finishes, so it costs no time. A terminal's text is its
+    // screen, not a sentence to fit into.
+    let around = (!target.own && !target.is_terminal()).then(paste::read_around);
     let (app, shared, audio) = (ctx.app.clone(), ctx.shared.clone(), ctx.audio.clone());
 
     // A long wait gets words, so it never looks stuck.
@@ -599,8 +605,15 @@ fn finish(ctx: &Ctx, rec: Recording) {
         }
         let dict = ctx.shared.dict.current();
         let mic_lost = rec.mic_lost;
+        let around = match around {
+            Some(rx) => tokio::time::timeout(AROUND_WAIT, rx).await.ok().and_then(Result::ok).flatten(),
+            None => None,
+        };
         let outcome = tokio::task::spawn_blocking(move || {
             let mut text = dict.apply(&text);
+            if let Some(around) = &around {
+                text = fit::fit(&text, around, &dict.terms);
+            }
             if settings.single_line_terminals && target.is_terminal() {
                 text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             }

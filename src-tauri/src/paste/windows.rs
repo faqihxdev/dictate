@@ -1,8 +1,14 @@
 use windows::{
-    core::PWSTR,
+    core::{Interface, PWSTR},
     Win32::{
         Foundation::{CloseHandle, HANDLE},
         Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
+        UI::Accessibility::{
+            CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+            IUIAutomationTextRange, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
+            UIA_TextPattern2Id, UIA_TextPatternId,
+        },
         System::Threading::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION,
@@ -18,6 +24,7 @@ use windows::{
 };
 
 use super::Target;
+use crate::fit::{self, Around};
 
 const VK_C: VIRTUAL_KEY = VIRTUAL_KEY(0x43);
 const VK_V: VIRTUAL_KEY = VIRTUAL_KEY(0x56);
@@ -102,6 +109,63 @@ fn token_elevated(process: HANDLE) -> Option<bool> {
         ok.ok()?;
         Some(elevation.TokenIsElevated != 0)
     }
+}
+
+/// The text around the caret or selection in the focused control, through UI
+/// Automation. None when the control doesn't expose its text.
+pub fn surroundings() -> Option<Around> {
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let around = read_around();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        around
+    }
+}
+
+unsafe fn read_around() -> Option<Around> {
+    let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
+    // A hung app would otherwise hold this thread for UI Automation's default 20 s.
+    if let Ok(uia2) = uia.cast::<IUIAutomation2>() {
+        let _ = uia2.SetConnectionTimeout(500);
+        let _ = uia2.SetTransactionTimeout(500);
+    }
+    let focused = uia.GetFocusedElement().ok()?;
+    let pattern: IUIAutomationTextPattern = focused.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+    let selection = pattern.GetSelection().ok()?;
+    let range = if selection.Length().ok()? > 0 {
+        selection.GetElement(0).ok()?
+    } else {
+        let pattern2: IUIAutomationTextPattern2 = focused.GetCurrentPatternAs(UIA_TextPattern2Id).ok()?;
+        let mut active = Default::default();
+        pattern2.GetCaretRange(&mut active).ok()?
+    };
+    // Edge moves a range past the edge of a field into the page around it; the
+    // pattern's document range is the field alone.
+    let field = pattern.DocumentRange().ok()?;
+    let text = |r: &IUIAutomationTextRange| r.GetText(-1).ok().map(|s| s.to_string().replace("\r\n", "\n").replace('\r', "\n"));
+
+    let before = range.Clone().ok()?;
+    before.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, TextPatternRangeEndpoint_Start).ok()?;
+    let _ = before.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -(fit::BEFORE as i32));
+    if before.CompareEndpoints(TextPatternRangeEndpoint_Start, &field, TextPatternRangeEndpoint_Start).ok()? < 0 {
+        before.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &field, TextPatternRangeEndpoint_Start).ok()?;
+    }
+    let before = text(&before)?;
+    let skip = before.chars().count().saturating_sub(fit::BEFORE);
+
+    // At the end of a field, Edge fails the move rather than moving zero characters.
+    let after = (|| {
+        let after = range.Clone().ok()?;
+        after.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &range, TextPatternRangeEndpoint_End).ok()?;
+        after.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, fit::AFTER as i32).ok()?;
+        if after.CompareEndpoints(TextPatternRangeEndpoint_End, &field, TextPatternRangeEndpoint_End).ok()? > 0 {
+            after.MoveEndpointByRange(TextPatternRangeEndpoint_End, &field, TextPatternRangeEndpoint_End).ok()?;
+        }
+        text(&after)
+    })();
+    Some(Around { before: before.chars().skip(skip).collect(), after: after.unwrap_or_default() })
 }
 
 pub fn foreground() -> Target {
