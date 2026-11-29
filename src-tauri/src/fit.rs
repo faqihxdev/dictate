@@ -36,7 +36,8 @@ pub fn fit(text: &str, around: &Around, names: &[String]) -> String {
 
     let next = around.after.chars().next();
     let next_on_line = around.after.chars().find(|c| *c != ' ' && *c != '\t' && *c != '\u{a0}');
-    let continues = next_on_line.is_some_and(|c| c.is_lowercase() || c.is_ascii_digit() || ",;:)".contains(c));
+    // Also before the sentence's own ending, as when adding words just before its full stop.
+    let continues = next_on_line.is_some_and(|c| c.is_lowercase() || c.is_ascii_digit() || ",;:).!?…".contains(c));
     if continues && out.ends_with('.') && !out.ends_with("..") {
         out.pop();
     }
@@ -91,7 +92,11 @@ fn may_lowercase(text: &str, names: &[String]) -> bool {
     if word == "I" || word.starts_with("I'") || word.starts_with("I’") {
         return false;
     }
-    !names.iter().any(|name| name.split_whitespace().next() == Some(word.as_str()))
+    // A term counts when the text starts with its first word as a whole word, so
+    // "Gemini's", "Node.js" and "C++" keep their capitals too.
+    !names.iter().filter_map(|name| name.split_whitespace().next()).any(|term| {
+        text.strip_prefix(term).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+    })
 }
 
 fn lowercase_first(text: &str) -> String {
@@ -139,6 +144,20 @@ mod tests {
         assert_eq!(at("I think ", "works", "The new build."), "the new build ");
         assert_eq!(at("Done. ", "The rest", "All fixed."), "All fixed. ");
         assert_eq!(at("Wait", "...", "Really?"), " really?");
+        assert_eq!(at("I think it works", ".", "Really well."), " really well");
+        assert_eq!(at("Are you sure", "?", "About that."), " about that");
+    }
+
+    #[test]
+    fn dictionary_terms_keep_capitals_with_suffixes_and_symbols() {
+        let at = |before: &str, text: &str, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            fit(text, &Around { before: before.into(), after: String::new() }, &names)
+        };
+        assert_eq!(at("I read ", "Gemini's output.", &["Gemini"]), "Gemini's output.");
+        assert_eq!(at("we use ", "Node.js here.", &["Node.js"]), "Node.js here.");
+        assert_eq!(at("written in ", "C++.", &["C++"]), "C++.");
+        assert_eq!(at("I read ", "Geminis.", &["Gemini"]), "geminis.");
     }
 
     #[test]

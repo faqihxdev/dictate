@@ -106,7 +106,7 @@ pub fn diagnose() -> String {
         if err != 0 {
             return format!("trusted={} focused element error {err}", AXIsProcessTrusted());
         }
-        let focused = Cf(value);
+        let Some(focused) = Cf::new(value) else { return "no focused element".into() };
         let name = Cf::string("AXSelectedTextRange").unwrap();
         let mut range: CFTypeRef = std::ptr::null();
         let err = AXUIElementCopyAttributeValue(focused.0, name.0, &mut range);
@@ -124,6 +124,7 @@ extern "C" {
     fn CFStringGetCharacters(string: CFTypeRef, range: CFRange, buffer: *mut u16);
     fn CFStringGetTypeID() -> usize;
     fn CFGetTypeID(cf: CFTypeRef) -> usize;
+    fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: CFTypeRef, kind: i32, out: *mut c_void) -> bool;
 }
 
@@ -181,12 +182,17 @@ pub fn surroundings() -> Option<Around> {
     unsafe {
         // The system-wide element answers "cannot complete" (-25204) for TextEdit.
         let app = Cf::new(AXUIElementCreateApplication(foreground().window as i32))?;
-        let focused = app.attribute("AXFocusedUIElement")?;
         // A hung app would otherwise hold this thread for the default 6 s.
+        AXUIElementSetMessagingTimeout(app.0, 0.5);
+        let focused = app.attribute("AXFocusedUIElement")?;
         AXUIElementSetMessagingTimeout(focused.0, 0.5);
         let range_value = focused.attribute("AXSelectedTextRange")?;
         let mut selection = CFRange::default();
         if !AXValueGetValue(range_value.0, AX_VALUE_CF_RANGE, &mut selection as *mut _ as *mut c_void) {
+            return None;
+        }
+        // Some controls report no caret as a negative or NSNotFound location.
+        if selection.location < 0 || selection.length < 0 || selection.location > i32::MAX as isize {
             return None;
         }
         let start = (selection.location - fit::BEFORE as isize).max(0);
@@ -194,12 +200,15 @@ pub fn surroundings() -> Option<Around> {
         let end = selection.location + selection.length;
         let total = focused.attribute("AXNumberOfCharacters").and_then(|n| {
             let mut total = 0i64;
-            CFNumberGetValue(n.0, CF_NUMBER_SINT64, &mut total as *mut _ as *mut c_void).then_some(total as isize)
+            let number = CFGetTypeID(n.0) == CFNumberGetTypeID();
+            (number && CFNumberGetValue(n.0, CF_NUMBER_SINT64, &mut total as *mut _ as *mut c_void)).then_some(total as isize)
         });
         // Without the length, a range past the end could fail; treat the text after as unknown.
         let after_len = total.map_or(0, |t| (t - end).clamp(0, fit::AFTER as isize));
         let after = focused.string_for_range(CFRange { location: end, length: after_len }).unwrap_or_default();
-        Some(Around { before, after })
+        // Rich text controls end lines with \r; the fitting rules look for \n.
+        let lines = |s: String| s.replace("\r\n", "\n").replace('\r', "\n");
+        Some(Around { before: lines(before), after: lines(after) })
     }
 }
 

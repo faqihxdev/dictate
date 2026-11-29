@@ -92,6 +92,9 @@ impl Audio {
     }
 
     pub fn start(&self, tx: UnboundedSender<Vec<i16>>) {
+        // A stream that died while idle leaves its last level behind, which would
+        // count as heard sound until the audio thread gets to the new start.
+        self.level.store(0, Ordering::Relaxed);
         let _ = self.cmd.send(Cmd::Start(tx));
     }
 
@@ -129,7 +132,6 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
                 }
             }
             Ok(Cmd::Start(tx)) => {
-                *sink.lock().unwrap() = Some(tx);
                 reopens = 0;
                 let healthy = stream.as_ref().is_some_and(|(_, died)| died.lock().unwrap().is_none());
                 // Following the system default: reopen if the user changed it since.
@@ -137,11 +139,16 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
                 if device.is_none() && default_now != opened_default {
                     stale = true;
                 }
-                opened_default = default_now;
-                if !healthy || stale {
+                let reopen = !healthy || stale;
+                if reopen {
+                    // Dropped before the sink is set, so the old microphone's pre-roll stays out.
                     stream = None;
                     stale = false;
+                    opened_default = default_now;
                     level.store(0, Ordering::Relaxed);
+                }
+                *sink.lock().unwrap() = Some(tx);
+                if reopen {
                     match open(device.as_deref(), sink.clone(), level.clone()) {
                         Ok(s) => stream = Some(s),
                         Err(e) => {
@@ -173,6 +180,8 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
                     match reopened {
                         Ok(s) => {
                             stream = Some(s);
+                            stale = false;
+                            opened_default = device.is_none().then(default_id).flatten();
                             on_issue(Issue::Reopened(cause));
                         }
                         Err(e) => {
@@ -207,7 +216,9 @@ fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(
     // failed with RPC_E_CHANGED_MODE on every press until Dictate restarted, so the
     // microphone is opened by its id. `run` already reopens when the default changes.
     match default.id().ok().and_then(|id| host.device_by_id(&id)) {
-        Some(device) => open_device(&device, sink.clone(), level.clone()).or_else(|_| open_device(&default, sink, level)),
+        // On failure, keep the first error: it names the real cause, such as privacy settings.
+        Some(device) => open_device(&device, sink.clone(), level.clone())
+            .or_else(|first| open_device(&default, sink, level).map_err(|_| first)),
         None => open_device(&default, sink, level),
     }
 }
