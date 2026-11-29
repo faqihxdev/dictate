@@ -19,3 +19,7 @@ Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, rele
 - Never call tao's `set_ignore_cursor_events` on the overlay after startup on Windows. The overlay is shown with raw `SetWindowPos`, so tao thinks it is hidden and hides it again. Use `overlay::platform::click_through`.
 - `DESIGN.md` holds the target feel and settled UI decisions.
 - `sync/` is a Cloudflare Worker at dictate.utf.sh that merges dictionary.txt between machines. Dictation never waits on it. Each machine gets its token with `dictate --import-sync <file>`.
+
+2026-11-29
+
+- Install a Windows build with `Dictate_0.1.0_x64-setup.exe /S /NS`. Without `/NS` the installer puts a shortcut on the owner's desktop, which they don't want; the Start Menu entry stays either way.
