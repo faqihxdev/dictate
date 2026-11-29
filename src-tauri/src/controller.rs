@@ -785,6 +785,10 @@ fn log_history(app: &str, spoken: Duration, transcribed_ms: u128, total_ms: u128
     let _ = writeln!(file, "{line}");
 }
 
+pub fn log_mic_reopened(cause: &str) {
+    log_error(&anyhow::anyhow!("microphone stopped mid-dictation and was reopened: {cause}"), Duration::ZERO, None);
+}
+
 fn log_error(e: &anyhow::Error, spoken: Duration, warm_age: Option<Duration>) {
     let path = settings::data_dir().join("errors.jsonl");
     let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) else { return };

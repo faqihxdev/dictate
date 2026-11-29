@@ -7,7 +7,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
         mpsc, Arc, Mutex,
     },
     thread,
@@ -16,7 +16,7 @@ use std::{
 
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
-    Sample, SampleFormat,
+    ErrorKind, Sample, SampleFormat,
 };
 use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
@@ -24,8 +24,21 @@ use tokio::sync::mpsc::UnboundedSender;
 pub const RATE: u32 = 16_000;
 const PREROLL: usize = (RATE as usize * 3) / 10;
 const KEEP_OPEN: Duration = Duration::from_secs(30);
+/// How often a dictation checks that its stream is still alive.
+const WATCH: Duration = Duration::from_millis(100);
+/// Reopens allowed in one dictation before it gives up on the microphone.
+const MAX_REOPENS: u32 = 3;
 
 type Sink = Arc<Mutex<Option<UnboundedSender<Vec<i16>>>>>;
+/// Why the stream died, once it has.
+type Died = Arc<Mutex<Option<String>>>;
+
+pub enum Issue {
+    /// The microphone couldn't be opened or stopped mid-dictation.
+    Lost(String),
+    /// The stream died mid-dictation and was reopened; the cause, for the log.
+    Reopened(String),
+}
 
 enum Cmd {
     Start(UnboundedSender<Vec<i16>>),
@@ -67,13 +80,13 @@ pub fn microphones() -> Microphones {
 
 impl Audio {
     /// `device` is a microphone id from `microphones()`; None follows the system default.
-    pub fn spawn(device: Option<String>, on_error: impl Fn(String) + Send + 'static) -> Self {
+    pub fn spawn(device: Option<String>, on_issue: impl Fn(Issue) + Send + 'static) -> Self {
         let (cmd, rx) = mpsc::channel();
         let level = Arc::new(AtomicU32::new(0));
         let level_thread = level.clone();
         thread::Builder::new()
             .name("audio".into())
-            .spawn(move || run(rx, device, level_thread, on_error))
+            .spawn(move || run(rx, device, level_thread, on_issue))
             .expect("spawn audio thread");
         Audio { cmd, level }
     }
@@ -97,14 +110,16 @@ impl Audio {
     }
 }
 
-fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32>, on_error: impl Fn(String)) {
+fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32>, on_issue: impl Fn(Issue)) {
     let sink: Sink = Arc::new(Mutex::new(None));
-    let mut stream: Option<(cpal::Stream, Arc<AtomicBool>)> = None;
+    let mut stream: Option<(cpal::Stream, Died)> = None;
     let mut stale = false;
     let mut opened_default: Option<String> = None;
     let mut last_stop = Instant::now();
+    let mut reopens = 0;
     loop {
-        match rx.recv_timeout(Duration::from_secs(1)) {
+        let watch = if sink.lock().unwrap().is_some() { WATCH } else { Duration::from_secs(1) };
+        match rx.recv_timeout(watch) {
             Ok(Cmd::UseDevice(id)) => {
                 device = id;
                 stale = true;
@@ -115,7 +130,8 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
             }
             Ok(Cmd::Start(tx)) => {
                 *sink.lock().unwrap() = Some(tx);
-                let healthy = stream.as_ref().is_some_and(|(_, dead)| !dead.load(Ordering::Relaxed));
+                reopens = 0;
+                let healthy = stream.as_ref().is_some_and(|(_, died)| died.lock().unwrap().is_none());
                 // Following the system default: reopen if the user changed it since.
                 let default_now = device.is_none().then(default_id).flatten();
                 if device.is_none() && default_now != opened_default {
@@ -130,7 +146,7 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
                         Ok(s) => stream = Some(s),
                         Err(e) => {
                             *sink.lock().unwrap() = None;
-                            on_error(e.to_string());
+                            on_issue(Issue::Lost(e.to_string()));
                         }
                     }
                 }
@@ -141,12 +157,29 @@ fn run(rx: mpsc::Receiver<Cmd>, mut device: Option<String>, level: Arc<AtomicU32
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let idle = sink.lock().unwrap().is_none();
-                let dead = stream.as_ref().is_some_and(|(_, dead)| dead.load(Ordering::Relaxed));
-                if dead && !idle {
+                let died = stream.as_ref().and_then(|(_, died)| died.lock().unwrap().clone());
+                if let (Some(cause), false) = (died, idle) {
                     stream = None;
                     level.store(0, Ordering::Relaxed);
-                    *sink.lock().unwrap() = None;
-                    on_error("The microphone is no longer available".into());
+                    // Windows invalidates a stream when it resets the device, as it does
+                    // when the device's driver or format changes. The device is usually
+                    // back at once, so the dictation carries on with a moment missing.
+                    let reopened = if reopens < MAX_REOPENS {
+                        reopens += 1;
+                        open(device.as_deref(), sink.clone(), level.clone())
+                    } else {
+                        Err(anyhow::anyhow!("it kept stopping"))
+                    };
+                    match reopened {
+                        Ok(s) => {
+                            stream = Some(s);
+                            on_issue(Issue::Reopened(cause));
+                        }
+                        Err(e) => {
+                            *sink.lock().unwrap() = None;
+                            on_issue(Issue::Lost(format!("The microphone is no longer available ({cause}; reopening: {e})")));
+                        }
+                    }
                     continue;
                 }
                 if idle && stream.is_some() && last_stop.elapsed() > KEEP_OPEN {
@@ -164,7 +197,7 @@ fn default_id() -> Option<String> {
 }
 
 /// Opens the chosen microphone, or the system default when it is unset or unplugged.
-fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
+fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Died)> {
     let host = cpal::default_host();
     if let Some(device) = id.and_then(|id| id.parse::<cpal::DeviceId>().ok()).and_then(|id| host.device_by_id(&id)) {
         return open_device(&device, sink, level);
@@ -179,11 +212,18 @@ fn open(id: Option<&str>, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(
     }
 }
 
-fn open_device(device: &cpal::Device, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Arc<AtomicBool>)> {
+fn open_device(device: &cpal::Device, sink: Sink, level: Arc<AtomicU32>) -> anyhow::Result<(cpal::Stream, Died)> {
     let config = device.default_input_config()?;
-    let dead = Arc::new(AtomicBool::new(false));
-    let dead_cb = dead.clone();
-    let err = move |_e: cpal::Error| dead_cb.store(true, Ordering::Relaxed);
+    let died: Died = Arc::new(Mutex::new(None));
+    let died_cb = died.clone();
+    let err = move |e: cpal::Error| {
+        // cpal reports these and keeps the stream running. A USB microphone that
+        // stutters raises Xrun.
+        if matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
+            return;
+        }
+        died_cb.lock().unwrap().get_or_insert_with(|| e.to_string());
+    };
     let mut proc = Processor::new(config.sample_rate() as f64, config.channels() as usize, sink, level);
 
     let stream = match config.sample_format() {
@@ -214,7 +254,7 @@ fn open_device(device: &cpal::Device, sink: Sink, level: Arc<AtomicU32>) -> anyh
         other => anyhow::bail!("Unsupported microphone format {other}"),
     };
     stream.play()?;
-    Ok((stream, dead))
+    Ok((stream, died))
 }
 
 /// Downmix, low-pass, resample to 16 kHz and hand samples to whoever is listening.

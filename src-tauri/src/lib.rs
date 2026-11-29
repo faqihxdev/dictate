@@ -455,8 +455,11 @@ pub fn run() {
 
             let (events, rx) = unbounded_channel();
             let audio_events = events.clone();
-            let audio = Arc::new(audio::Audio::spawn(saved.microphone.clone(), move |message| {
-                let _ = audio_events.send(controller::Event::AudioError(message));
+            let audio = Arc::new(audio::Audio::spawn(saved.microphone.clone(), move |issue| match issue {
+                audio::Issue::Lost(message) => {
+                    let _ = audio_events.send(controller::Event::AudioError(message));
+                }
+                audio::Issue::Reopened(cause) => controller::log_mic_reopened(&cause),
             }));
             let key_events = events.clone();
             hotkey::start(move |key| {
