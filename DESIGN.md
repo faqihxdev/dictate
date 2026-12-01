@@ -19,7 +19,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **Failures are audible.** A falling double tick plays with every error message when Sounds is on.
 - **The level meter keeps moving under reduced motion.** It is the only sign the microphone hears you, so it isn't decoration.
 - **The start tick plays at once**, before the microphone has opened. Starting feels instant; if the microphone then fails, the error tick and message follow.
-- **A dropped connection is retried once, automatically**, with the recorded audio. There is no "retry last dictation" command to learn.
+- **A dropped connection is retried once, automatically**, with the recorded audio. There is no "retry last dictation" command to learn. A transcript that pasted nowhere, as when no text field had focus, is one tray click away: "Copy last dictation" copies the newest one from the history log.
 - **The Windows tray uses the app icon**, which is already black and white.
 - **Errors look different without colour.** Error flashes carry a white "!" disc, successes a check, neutral notices nothing.
 - **A newer recording owns the pill.** If an older dictation finishes while you are recording again, its text is still pasted or copied and logged, but its message isn't shown over the active recording.

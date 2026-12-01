@@ -484,11 +484,16 @@ pub fn run() {
                 let _ = launcher.enable();
             }
 
+            let copy_last_item = MenuItem::with_id(app, "copy_last", "Copy last dictation", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Dictate", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&settings_item, &dictionary_item, &separator, &quit_item])?;
+            let separator_top = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(
+                app,
+                &[&copy_last_item, &separator_top, &settings_item, &dictionary_item, &separator, &quit_item],
+            )?;
             #[cfg(windows)]
             let tray = TrayIconBuilder::with_id("dictate")
                 .icon(app.default_window_icon().cloned().expect("app icon"))
@@ -501,6 +506,17 @@ pub fn run() {
             tray.tooltip(tray_tooltip(if has_key { Tooltip::Ready } else { Tooltip::NoKey }))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "copy_last" => {
+                        let state = app.state::<AppState>();
+                        let event = match controller::last_dictation() {
+                            Some(text) if paste::copy(&text).is_ok() => {
+                                controller::Event::Notice(format!("Copied. Press {} to paste", paste::MANUAL_PASTE))
+                            }
+                            Some(_) => controller::Event::Fail("Couldn't copy. Try again".into()),
+                            None => controller::Event::Fail("Nothing dictated yet".into()),
+                        };
+                        let _ = state.events.send(event);
+                    }
                     "settings" => show_settings(app),
                     "dictionary" => {
                         let state = app.state::<AppState>();

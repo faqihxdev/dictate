@@ -79,6 +79,8 @@ pub enum Event {
     AudioError(String),
     /// A failure from outside a dictation, such as the tray menu.
     Fail(String),
+    /// A message from outside a dictation, such as the tray menu.
+    Notice(String),
     Timer,
 }
 
@@ -377,6 +379,11 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
             Event::Fail(message) => {
                 if rec.is_none() {
                     ctx.fail(message, 3000);
+                }
+            }
+            Event::Notice(message) => {
+                if rec.is_none() {
+                    ctx.flash(message, 3000);
                 }
             }
             Event::AudioError(message) => {
@@ -768,6 +775,16 @@ fn add_selection(ctx: &Ctx) {
             Err(_) => ctx.fail("Couldn't save the word. Try again", 2500),
         }
     });
+}
+
+/// The newest transcript in the history log, so a paste that landed nowhere can be redone.
+pub fn last_dictation() -> Option<String> {
+    let log = std::fs::read_to_string(settings::data_dir().join("history.jsonl")).ok()?;
+    log.lines().rev().find_map(|line| {
+        let entry: serde_json::Value = serde_json::from_str(line).ok()?;
+        let text = entry.get("text")?.as_str()?;
+        (!text.trim().is_empty()).then(|| text.to_string())
+    })
 }
 
 fn log_history(app: &str, spoken: Duration, transcribed_ms: u128, total_ms: u128, text: &str) {
