@@ -66,15 +66,21 @@ function frame(now) {
 
 // Applies a change and eases the pill from its old width to its new one.
 function resize(change, animate = true) {
-  const from = pill.getBoundingClientRect().width;
+  const from = layoutRect().width;
   change();
   pill.style.width = "";
-  const final = pill.getBoundingClientRect();
+  const final = layoutRect();
   reportPill(final);
   if (!animate || reduceMotion.matches || pill.hidden || Math.abs(final.width - from) < 1) return;
   pill.style.width = `${from}px`;
   pill.getBoundingClientRect();
   pill.style.width = `${final.width}px`;
+}
+
+// The pill's box without transforms. getBoundingClientRect includes the entrance
+// animation's scale, so measuring during it would lock the pill too narrow.
+function layoutRect() {
+  return new DOMRect(pill.offsetLeft, pill.offsetTop, parseFloat(getComputedStyle(pill).width), pill.offsetHeight);
 }
 
 // Tells the app where the pill ends up, so only the pill itself catches clicks,
