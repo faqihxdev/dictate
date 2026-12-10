@@ -20,7 +20,7 @@ const SPOKEN = {
 };
 
 const bars = Array.from({ length: BAR_COUNT }, () => barsEl.appendChild(document.createElement("i")));
-const history = new Array(BAR_COUNT).fill(0);
+const history = Array.from({ length: BAR_COUNT }, () => 0);
 let level = 0;
 let smoothed = 0;
 let raf = 0;

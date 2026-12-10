@@ -6,9 +6,12 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "check": "node scripts/check.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.6"
+    "@tauri-apps/cli": "^2.12.6",
+    "oxlint": "^1.97.0",
+    "typescript": "^7.0.2"
   }
 }
