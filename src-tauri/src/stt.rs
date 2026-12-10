@@ -1,4 +1,4 @@
-//! Gemini 3.5 Transcribe Live over a raw WebSocket, in push-to-talk mode:
+//! Gemini Transcribe Live 1 over a raw WebSocket, in push-to-talk mode:
 //! activityStart, 16 kHz PCM chunks, activityEnd, then the final transcript.
 
 use std::{future::Future, time::Duration};
@@ -21,7 +21,7 @@ use tokio_tungstenite::{
 pub type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-const MODEL: &str = "models/gemini-3.5-transcribe-live";
+const MODEL: &str = "models/gemini-transcribe-live-1";
 /// Batch up to one second of audio per message when catching up after connecting.
 const MAX_SAMPLES_PER_MESSAGE: usize = 16_000;
 const SEND_THRESHOLD: usize = 1_600;

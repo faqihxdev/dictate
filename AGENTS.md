@@ -1,6 +1,6 @@
 # Dictate: agent notes
 
-Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, release, and the transcript from Gemini 3.5 Transcribe Live is pasted into the focused app. Latency matters most. The Wispr baseline was 485 ms from release to paste, so measure changes against `history.jsonl` in the app's data folder.
+Windows and macOS tray app that replaces Wispr Flow: hold Caps Lock, speak, release, and the transcript from Gemini Transcribe Live 1 is pasted into the focused app. Latency matters most. The Wispr baseline was 485 ms from release to paste, so measure changes against `history.jsonl` in the app's data folder.
 
 ## Non-obvious constraints
 

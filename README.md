@@ -1,6 +1,6 @@
 # Dictate
 
-Hold Caps Lock, speak and let go, and your words are typed into whatever app you're using. Transcription runs on Gemini 3.5 Transcribe Live. Works on Windows and macOS, and the dictionary syncs between your machines.
+Hold Caps Lock, speak and let go, and your words are typed into whatever app you're using. Transcription runs on Gemini Transcribe Live 1. Works on Windows and macOS, and the dictionary syncs between your machines.
 
 ![The pill at the bottom of the screen: listening, finishing and pasted; hands-free, a word added to the dictionary, and an error](docs/pill-states.png)
 
