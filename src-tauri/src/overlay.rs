@@ -7,22 +7,69 @@ use std::sync::{
     Mutex,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-const WIDTH: f64 = 280.0;
-const HEIGHT: f64 = 56.0;
 /// The pill sits 14 px above the window's bottom edge to leave room for its shadow.
 const MARGIN_BOTTOM: f64 = 12.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverlayState"))]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Listening,
+    Handsfree,
+    Finishing,
+    Done,
+    Info,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverlayTone"))]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Ok,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverlayAction"))]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Stop,
+    Cancel,
+}
+
 #[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverlayView"))]
 pub struct View {
-    pub state: &'static str,
+    pub state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub text: Option<String>,
     /// "ok" or "error": a check or "!" beside the text.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tone: Option<&'static str>,
+    #[cfg_attr(test, ts(optional))]
+    pub tone: Option<Tone>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "OverlayConfig"))]
+pub struct Config {
+    pub hands_free_max_s: u32,
+    pub warn_s: u32,
+    pub silent: f32,
+}
+
+fn window_size(app: &AppHandle) -> (f64, f64) {
+    app.config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "overlay")
+        .map(|w| (w.width, w.height))
+        .unwrap_or((280.0, 56.0))
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -44,7 +91,7 @@ pub fn show(app: &AppHandle, view: View) {
     let _ = app.emit_to("overlay", "overlay", view.clone());
     let generation = TRACKING.fetch_add(1, Ordering::SeqCst) + 1;
     platform::click_through(&w, true);
-    if view.state == "handsfree" {
+    if view.state == State::Handsfree {
         track_cursor(w.clone(), generation);
     }
     platform::show(&w);
@@ -54,7 +101,7 @@ pub fn show(app: &AppHandle, view: View) {
 /// something new was shown meanwhile.
 pub fn hide(app: &AppHandle) {
     let Some(w) = window(app) else { return };
-    let _ = app.emit_to("overlay", "overlay", View { state: "hidden", text: None, tone: None });
+    let _ = app.emit_to("overlay", "overlay", View { state: State::Hidden, text: None, tone: None });
     let generation = TRACKING.fetch_add(1, Ordering::SeqCst) + 1;
     platform::click_through(&w, true);
     tauri::async_runtime::spawn(async move {
@@ -102,7 +149,8 @@ fn track_cursor(w: WebviewWindow, generation: u64) {
                 let cursor = w.app_handle().cursor_position().ok()?;
                 let origin = w.outer_position().ok()?;
                 let scale = w.scale_factor().ok()? * text_scale();
-                let [x, y, width, height] = PILL.lock().unwrap().unwrap_or([0.0, 0.0, WIDTH, HEIGHT]);
+                let (default_w, default_h) = window_size(w.app_handle());
+                let [x, y, width, height] = PILL.lock().unwrap().unwrap_or([0.0, 0.0, default_w, default_h]);
                 let (cx, cy) = ((cursor.x - origin.x as f64) / scale, (cursor.y - origin.y as f64) / scale);
                 Some(cx >= x && cx <= x + width && cy >= y && cy <= y + height)
             })()
@@ -122,7 +170,7 @@ pub fn level(app: &AppHandle, value: f32) {
 
 #[cfg(windows)]
 mod platform {
-    use tauri::WebviewWindow;
+    use tauri::{Manager, WebviewWindow};
     use windows::Win32::{
         Foundation::HWND,
         Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -136,7 +184,7 @@ mod platform {
         },
     };
 
-    use super::{text_scale, HEIGHT, MARGIN_BOTTOM, WIDTH};
+    use super::{text_scale, window_size, MARGIN_BOTTOM};
 
     fn hwnd(w: &WebviewWindow) -> Option<HWND> {
         w.hwnd().ok().map(|h| HWND(h.0 as _))
@@ -181,7 +229,8 @@ mod platform {
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
             let scale = dpi_x as f64 / 96.0;
             let page = scale * text_scale();
-            let (width, height) = ((WIDTH * page) as i32, (HEIGHT * page) as i32);
+            let (base_w, base_h) = window_size(w.app_handle());
+            let (width, height) = ((base_w * page) as i32, (base_h * page) as i32);
             let work = info.rcWork;
             let x = work.left + (work.right - work.left - width) / 2;
             let y = work.bottom - height - (MARGIN_BOTTOM * scale) as i32;
@@ -203,9 +252,9 @@ mod platform {
     use objc2::{define_class, ffi, rc::Retained, runtime::AnyObject, ClassType, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSPanel, NSResponder, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
     use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize};
-    use tauri::WebviewWindow;
+    use tauri::{Manager, WebviewWindow};
 
-    use super::{text_scale, HEIGHT, MARGIN_BOTTOM, WIDTH};
+    use super::{text_scale, window_size, MARGIN_BOTTOM};
 
     /// Above normal and floating windows, like the system's own HUDs.
     const LEVEL: isize = 101;
@@ -262,11 +311,12 @@ mod platform {
 
     /// Bottom centre of the screen the user is working on, above the Dock.
     pub fn show(w: &WebviewWindow) {
-        with_window(w, |window, mtm| {
+        let (base_w, base_h) = window_size(w.app_handle());
+        with_window(w, move |window, mtm| {
             let screen: Option<Retained<NSScreen>> = NSScreen::mainScreen(mtm);
             if let Some(screen) = screen {
                 let area = screen.visibleFrame();
-                let (width, height) = (WIDTH * text_scale(), HEIGHT * text_scale());
+                let (width, height) = (base_w * text_scale(), base_h * text_scale());
                 let origin = NSPoint::new(
                     area.origin.x + (area.size.width - width) / 2.0,
                     area.origin.y + MARGIN_BOTTOM,

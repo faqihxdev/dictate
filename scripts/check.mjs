@@ -9,6 +9,7 @@ const pnpmCmd = (args) => {
 
 const checks = [
   pnpmCmd(["exec", "oxlint", "-D", "import/no-cycle", "--import-plugin", "--deny-warnings", "ui", "sync/src", "sync/test"]),
+  pnpmCmd(["exec", "tsc", "--noEmit", "-p", "tsconfig.ui.json"]),
   pnpmCmd(["--dir", "sync", "check"]),
   ["cargo", ["clippy", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--", "-D", "warnings"]],
   ["cargo", ["test", "--manifest-path", "src-tauri/Cargo.toml"]],

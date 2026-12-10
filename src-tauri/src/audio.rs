@@ -52,12 +52,14 @@ pub struct Audio {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Microphone {
     pub id: String,
     pub name: String,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Microphones {
     pub default: Option<String>,
     pub devices: Vec<Microphone>,

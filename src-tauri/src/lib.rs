@@ -29,10 +29,6 @@ struct AppState {
     audio: Arc<audio::Audio>,
 }
 
-/// Must match the overlay's args in tauri.conf.json so both windows share one WebView2 engine.
-#[cfg(windows)]
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-background-networking --renderer-process-limit=1";
-
 /// Created on demand and destroyed on close, so only the overlay's webview stays resident.
 pub fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
@@ -54,8 +50,19 @@ pub fn show_settings(app: &AppHandle) {
         .center()
         .theme(Some(Theme::Dark))
         .background_color(Color(0, 0, 0, 255));
+    // Reuse the overlay's args from tauri.conf.json so both windows share one WebView2 engine.
     #[cfg(windows)]
-    let builder = builder.additional_browser_args(BROWSER_ARGS);
+    let builder = match app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "overlay")
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        Some(args) => builder.additional_browser_args(args),
+        None => builder,
+    };
     // Tauri's default macOS title bar lets the content view run under it, so a
     // content-sized window would cut off the page's last 32 pt.
     #[cfg(target_os = "macos")]
@@ -111,19 +118,21 @@ fn overlay_scale(app: AppHandle, ratio: f64) {
 
 /// Opens the system page that fixes a microphone problem: privacy or sound.
 #[tauri::command]
-fn open_system_settings(page: String) -> Result<(), String> {
+fn open_system_settings(page: controller::ProblemFix) -> Result<(), String> {
     #[cfg(windows)]
     let (program, url) = (
         "explorer.exe",
-        if page == "privacy" { "ms-settings:privacy-microphone" } else { "ms-settings:sound" },
+        match page {
+            controller::ProblemFix::Privacy => "ms-settings:privacy-microphone",
+            controller::ProblemFix::Sound => "ms-settings:sound",
+        },
     );
     #[cfg(target_os = "macos")]
     let (program, url) = (
         "/usr/bin/open",
-        if page == "privacy" {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-        } else {
-            "x-apple.systempreferences:com.apple.preference.sound?input"
+        match page {
+            controller::ProblemFix::Privacy => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+            controller::ProblemFix::Sound => "x-apple.systempreferences:com.apple.preference.sound?input",
         },
     );
     std::process::Command::new(program).arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -183,6 +192,7 @@ pub fn set_tray_tooltip(app: &AppHandle, state: Tooltip) {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct KeySaved {
     message: &'static str,
     /// Gemini accepted it; false when the check couldn't reach Gemini.
@@ -213,11 +223,13 @@ fn check_key(key: &str) -> KeyCheck {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct SettingsView {
     settings: Settings,
     has_key: bool,
+    #[cfg_attr(test, ts(type = "number"))]
     dictionary_terms: usize,
-    sync: String,
+    sync: sync::SyncStatus,
     mac: bool,
     /// Why Settings was opened, if a dictation failed in a way only Settings can fix.
     problem: Option<controller::Problem>,
@@ -250,7 +262,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
         apply_autostart(&app, settings.launch_at_login).map_err(|_| {
             "Couldn't change the startup setting. Try again".to_string()
         })?;
-        state.shared.clear_problem("startup");
+        state.shared.clear_problem(controller::ProblemArea::Startup);
     }
     if settings::save(&settings).is_err() {
         if startup_changed {
@@ -260,7 +272,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     }
     if previous.microphone != settings.microphone {
         state.audio.use_device(settings.microphone.clone());
-        state.shared.clear_problem("mic");
+        state.shared.clear_problem(controller::ProblemArea::Mic);
     }
     *state.shared.settings.write().unwrap() = settings;
     state.shared.invalidate_warm();
@@ -286,7 +298,7 @@ async fn set_api_key(app: AppHandle, state: State<'_, AppState>, key: String) ->
     settings::secret::write(settings::secret::GEMINI_KEY, &key).map_err(|_| "Couldn't save the key".to_string())?;
     *state.shared.key.write().unwrap() = Some(key);
     state.shared.invalidate_warm();
-    state.shared.clear_problem("key");
+    state.shared.clear_problem(controller::ProblemArea::Key);
     set_tray_tooltip(&app, Tooltip::Ready);
     Ok(KeySaved { message, verified: matches!(check, KeyCheck::Works) })
 }
@@ -323,10 +335,19 @@ fn overlay_pill(x: f64, y: f64, width: f64, height: f64) {
 }
 
 #[tauri::command]
-fn overlay_action(state: State<AppState>, action: String) {
-    let event = match action.as_str() {
-        "stop" => controller::Event::Stop,
-        _ => controller::Event::Cancel,
+fn overlay_config() -> overlay::Config {
+    overlay::Config {
+        hands_free_max_s: controller::HANDS_FREE_MAX.as_secs() as u32,
+        warn_s: controller::CAP_WARNING.as_secs() as u32,
+        silent: controller::SILENT,
+    }
+}
+
+#[tauri::command]
+fn overlay_action(state: State<AppState>, action: overlay::Action) {
+    let event = match action {
+        overlay::Action::Stop => controller::Event::Stop,
+        overlay::Action::Cancel => controller::Event::Cancel,
     };
     let _ = state.events.send(event);
 }
@@ -437,6 +458,7 @@ pub fn run() {
             open_dictionary,
             overlay_pill,
             overlay_scale,
+            overlay_config,
             overlay_action
         ])
         .setup(|app| {
@@ -475,7 +497,7 @@ pub fn run() {
             if first_run {
                 if apply_autostart(&handle, saved.launch_at_login).is_err() {
                     handle.state::<AppState>().shared.set_problem(
-                        "startup",
+                        controller::ProblemArea::Startup,
                         "Couldn't turn on Start with Windows. Turn the switch on to try again.",
                     );
                 }
@@ -561,4 +583,99 @@ pub fn run() {
             RunEvent::Reopen { .. } => show_settings(_app),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod ipc_contract {
+    use ts_rs::TS;
+
+    use crate::{audio, controller, overlay, settings, sync, KeySaved, SettingsView};
+
+    fn render_ipc_dts() -> String {
+        let cfg = ts_rs::Config::default();
+        let decls = [
+            settings::Settings::decl(&cfg),
+            controller::ProblemArea::decl(&cfg),
+            controller::ProblemFix::decl(&cfg),
+            controller::Problem::decl(&cfg),
+            sync::SyncStatus::decl(&cfg),
+            SettingsView::decl(&cfg),
+            KeySaved::decl(&cfg),
+            audio::Microphone::decl(&cfg),
+            audio::Microphones::decl(&cfg),
+            overlay::State::decl(&cfg),
+            overlay::Tone::decl(&cfg),
+            overlay::Action::decl(&cfg),
+            overlay::View::decl(&cfg),
+            overlay::Config::decl(&cfg),
+        ];
+
+        let mut out = String::from(
+            "// Generated from Rust IPC types by `DICTATE_UPDATE_IPC_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_match_committed`.\n\
+             // Do not edit by hand.\n\n",
+        );
+        for decl in decls {
+            out.push_str(&decl);
+            out.push_str("\n\n");
+        }
+        out.push_str(
+            r#"interface TauriCommands {
+  get_settings: { args: undefined; result: SettingsView };
+  save_settings: { args: { settings: Settings }; result: null };
+  set_api_key: { args: { key: string }; result: KeySaved };
+  open_key_page: { args: undefined; result: null };
+  close_settings: { args: undefined; result: null };
+  fit_settings: { args: { height: number; ratio: number; compact: boolean }; result: boolean };
+  open_system_settings: { args: { page: ProblemFix }; result: null };
+  list_microphones: { args: undefined; result: Microphones };
+  open_dictionary: { args: undefined; result: null };
+  overlay_pill: { args: { x: number; y: number; width: number; height: number }; result: null };
+  overlay_scale: { args: { ratio: number }; result: null };
+  overlay_config: { args: undefined; result: OverlayConfig };
+  overlay_action: { args: { action: OverlayAction }; result: null };
+}
+
+interface TauriEvents {
+  overlay: OverlayView;
+  level: number;
+}
+
+interface Window {
+  __TAURI__: {
+    core: {
+      invoke<K extends keyof TauriCommands>(
+        cmd: K,
+        ...args: TauriCommands[K]["args"] extends undefined ? [] : [TauriCommands[K]["args"]]
+      ): Promise<TauriCommands[K]["result"]>;
+    };
+    event: {
+      listen<K extends keyof TauriEvents>(
+        event: K,
+        handler: (e: { payload: TauriEvents[K] }) => void,
+      ): Promise<() => void>;
+    };
+  };
+}
+"#,
+        );
+        out
+    }
+
+    #[test]
+    fn ipc_types_match_committed() {
+        let generated = render_ipc_dts();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../types/ipc.d.ts");
+        if std::env::var_os("DICTATE_UPDATE_IPC_TYPES").is_some() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create types dir");
+            }
+            std::fs::write(&path, &generated).expect("write types/ipc.d.ts");
+            return;
+        }
+        let committed = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        assert_eq!(
+            committed, generated,
+            "types/ipc.d.ts is out of date. Regenerate with:\n  DICTATE_UPDATE_IPC_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_match_committed"
+        );
+    }
 }

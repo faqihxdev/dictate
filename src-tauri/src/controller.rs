@@ -38,11 +38,11 @@ const DOUBLE_TAP: Duration = Duration::from_millis(300);
 /// Keep recording briefly after release so the last syllable isn't clipped.
 const TAIL: Duration = Duration::from_millis(100);
 /// Gemini Live sessions are capped at 10 minutes.
-const HANDS_FREE_MAX: Duration = Duration::from_secs(9 * 60 + 50);
+pub(crate) const HANDS_FREE_MAX: Duration = Duration::from_secs(9 * 60 + 50);
 /// Gemini closes idle sessions after about 60 s.
 const WARM_TTL: Duration = Duration::from_secs(45);
 /// Below this RMS (-60 dBFS) the whole time, the microphone sent silence.
-const SILENT: f32 = 0.001;
+pub(crate) const SILENT: f32 = 0.001;
 /// Finishing usually takes under a second; past this the pill says it's still working.
 const STILL_WORKING_AFTER: Duration = Duration::from_secs(2);
 /// Upper bound on the automatic retry, connection included.
@@ -54,7 +54,7 @@ const SHORT_HOLD: Duration = Duration::from_secs(2);
 /// transcript, the text pastes as Gemini wrote it.
 const AROUND_WAIT: Duration = Duration::from_millis(150);
 /// Hands-free warns with a tick this long before it pastes on its own.
-const CAP_WARNING: Duration = Duration::from_secs(20);
+pub(crate) const CAP_WARNING: Duration = Duration::from_secs(20);
 /// Past this much hands-free speech, Esc or the cancel button asks for a second press.
 const DISCARD_CONFIRM_AFTER: Duration = Duration::from_secs(10);
 /// How long the "Esc again to discard" prompt waits for that second press.
@@ -100,13 +100,31 @@ pub struct Shared {
     abandoned: Mutex<std::collections::HashSet<u64>>,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemArea {
+    Key,
+    Mic,
+    Startup,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemFix {
+    Privacy,
+    Sound,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Problem {
-    /// "key" or "mic": the Settings section it belongs to.
-    pub area: &'static str,
+    /// The Settings section this problem belongs to.
+    pub area: ProblemArea,
     pub text: String,
-    /// The system settings page that fixes it: "privacy" or "sound".
-    pub fix: Option<&'static str>,
+    /// The system settings page that fixes it.
+    pub fix: Option<ProblemFix>,
 }
 
 impl Shared {
@@ -129,17 +147,17 @@ impl Shared {
     }
 
     /// Clears the problem shown in one Settings section once the user acts on it.
-    pub fn clear_problem(&self, area: &str) {
+    pub fn clear_problem(&self, area: ProblemArea) {
         let mut problem = self.problem.lock().unwrap();
         if problem.as_ref().is_some_and(|p| p.area == area) {
             *problem = None;
         }
     }
 
-    pub fn set_problem(&self, area: &'static str, text: &str) {
+    pub fn set_problem(&self, area: ProblemArea, text: &str) {
         let fix = match (area, text.contains("blocking")) {
-            ("mic", true) => Some("privacy"),
-            ("mic", false) => Some("sound"),
+            (ProblemArea::Mic, true) => Some(ProblemFix::Privacy),
+            (ProblemArea::Mic, false) => Some(ProblemFix::Sound),
             _ => None,
         };
         *self.problem.lock().unwrap() = Some(Problem { area, text: text.into(), fix });
@@ -192,18 +210,18 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn show(&self, state: &'static str, text: Option<String>) -> u64 {
+    fn show(&self, state: overlay::State, text: Option<String>) -> u64 {
         self.show_tone(state, text, None)
     }
 
-    fn show_tone(&self, state: &'static str, text: Option<String>, tone: Option<&'static str>) -> u64 {
+    fn show_tone(&self, state: overlay::State, text: Option<String>, tone: Option<overlay::Tone>) -> u64 {
         let generation = self.shared.overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
         overlay::show(&self.app, View { state, text, tone });
         generation
     }
 
-    fn notice(&self, text: impl Into<String>, ms: u64, tone: Option<&'static str>) {
-        let generation = self.show_tone("info", Some(text.into()), tone);
+    fn notice(&self, text: impl Into<String>, ms: u64, tone: Option<overlay::Tone>) {
+        let generation = self.show_tone(overlay::State::Info, Some(text.into()), tone);
         hide_later(self.app.clone(), self.shared.clone(), generation, ms);
     }
 
@@ -214,7 +232,7 @@ impl Ctx {
 
     /// Something worked, such as adding a word.
     fn ok(&self, text: impl Into<String>, ms: u64) {
-        self.notice(text, ms, Some("ok"));
+        self.notice(text, ms, Some(overlay::Tone::Ok));
     }
 
     /// Something went wrong: a "!" and the error tick.
@@ -222,11 +240,11 @@ impl Ctx {
         if self.shared.settings.read().unwrap().sounds {
             sounds::error();
         }
-        self.notice(text, ms, Some("error"));
+        self.notice(text, ms, Some(overlay::Tone::Error));
     }
 
     /// A failure only Settings can fix: flash it, remember it there, and open Settings.
-    fn fail_in_settings(&self, area: &'static str, flash: &str, detail: &str) {
+    fn fail_in_settings(&self, area: ProblemArea, flash: &str, detail: &str) {
         self.shared.set_problem(area, detail);
         self.fail(flash, 3500);
         crate::show_settings(&self.app);
@@ -283,7 +301,7 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     if ctx.shared.settings.read().unwrap().sounds {
                         sounds::start();
                     }
-                    ctx.show("handsfree", None);
+                    ctx.show(overlay::State::Handsfree, None);
                     warn_before_cap(&ctx, ctx.shared.recording.load(Ordering::SeqCst));
                 }
                 Phase::HandsFree(_) => {
@@ -343,13 +361,17 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     let asked_recently = discard_asked.is_some_and(|at: Instant| at.elapsed() < DISCARD_CONFIRM);
                     if started.elapsed() > DISCARD_CONFIRM_AFTER && !asked_recently {
                         discard_asked = Some(Instant::now());
-                        let generation = ctx.show_tone("handsfree", Some("Esc again to discard".into()), Some("error"));
+                        let generation = ctx.show_tone(
+                            overlay::State::Handsfree,
+                            Some("Esc again to discard".into()),
+                            Some(overlay::Tone::Error),
+                        );
                         let (app, shared) = (ctx.app.clone(), ctx.shared.clone());
                         tauri::async_runtime::spawn(async move {
                             sleep(DISCARD_CONFIRM).await;
                             if shared.overlay_gen.load(Ordering::SeqCst) == generation {
                                 shared.overlay_gen.fetch_add(1, Ordering::SeqCst);
-                                overlay::show(&app, View { state: "handsfree", text: None, tone: None });
+                                overlay::show(&app, View { state: overlay::State::Handsfree, text: None, tone: None });
                             }
                         });
                         continue;
@@ -393,14 +415,14 @@ pub async fn run(app: AppHandle, shared: Arc<Shared>, audio: Arc<Audio>, mut rx:
                     // The mic went away mid-dictation: paste what it heard.
                     Some(mut r) if f32::from_bits(r.peak.load(Ordering::Relaxed)) >= SILENT => {
                         r.mic_lost = true;
-                        ctx.shared.set_problem("mic", &detail);
+                        ctx.shared.set_problem(ProblemArea::Mic, &detail);
                         finish(&ctx, r);
                     }
                     other => {
                         if let Some(r) = other {
                             cancel(&ctx, r);
                         }
-                        ctx.fail_in_settings("mic", &flash, &detail);
+                        ctx.fail_in_settings(ProblemArea::Mic, &flash, &detail);
                     }
                 }
                 phase = Phase::Idle;
@@ -421,7 +443,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         return None;
     };
     // Recording with a key Gemini already rejected would only lose the speech.
-    if ctx.shared.problem().is_some_and(|p| p.area == "key") {
+    if ctx.shared.problem().is_some_and(|p| p.area == ProblemArea::Key) {
         ctx.fail("Replace your Gemini key in Settings", 3000);
         crate::show_settings(&ctx.app);
         return None;
@@ -431,7 +453,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
     }
     hotkey::ESC_ARMED.store(true, Ordering::Relaxed);
     let id = ctx.shared.recording.fetch_add(1, Ordering::SeqCst) + 1;
-    ctx.show("listening", None);
+    ctx.show(overlay::State::Listening, None);
 
     // The microphone feeds a tape as well as the session, for a retry.
     let (mic_tx, mut mic_rx) = unbounded_channel::<Vec<i16>>();
@@ -508,7 +530,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
             return ctx.fail("No sound. Is the mic muted?", 2000);
         }
         return ctx.fail_in_settings(
-            "mic",
+            ProblemArea::Mic,
             "No sound. Pick a mic in Settings",
             "No sound came from this microphone. Pick another one, or check that it isn't muted.",
         );
@@ -519,7 +541,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
     if settings.sounds {
         sounds::stop();
     }
-    let finishing = ctx.show("finishing", None);
+    let finishing = ctx.show(overlay::State::Finishing, None);
     let released = Instant::now();
     let spoken = rec.started.elapsed();
     // Text goes to the window the user released in, never one they switched to since.
@@ -534,7 +556,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
     tauri::async_runtime::spawn(async move {
         sleep(STILL_WORKING_AFTER).await;
         if slow.shared.overlay_gen.load(Ordering::SeqCst) == finishing {
-            slow.show("finishing", Some("Still working…".into()));
+            slow.show(overlay::State::Finishing, Some("Still working…".into()));
         }
     });
 
@@ -552,7 +574,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
             if retryable(e) && !dropped(&shared) {
                 if current(&shared) {
                     let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
-                    ctx.show("finishing", Some("Reconnecting…".into()));
+                    ctx.show(overlay::State::Finishing, Some("Reconnecting…".into()));
                 }
                 let samples = rec.tape.lock().unwrap().clone();
                 result = Ok(match tokio::time::timeout(RETRY_BUDGET, retry(rec.cfg.clone(), samples)).await {
@@ -594,7 +616,7 @@ fn finish(ctx: &Ctx, rec: Recording) {
                 }
                 crate::set_tray_tooltip(&ctx.app, crate::Tooltip::Rejected);
                 return ctx.fail_in_settings(
-                    "key",
+                    ProblemArea::Key,
                     "Gemini rejected your key. See Settings",
                     "Gemini rejected this key during your last dictation. Paste a new one.",
                 );
@@ -605,9 +627,9 @@ fn finish(ctx: &Ctx, rec: Recording) {
         // A transcript from the newest dictation means the key and mic work again;
         // an older one says nothing about a problem a newer one found.
         if visible {
-            ctx.shared.clear_problem("key");
+            ctx.shared.clear_problem(ProblemArea::Key);
             if !rec.mic_lost {
-                ctx.shared.clear_problem("mic");
+                ctx.shared.clear_problem(ProblemArea::Mic);
             }
         }
         let dict = ctx.shared.dict.current();
@@ -650,11 +672,11 @@ fn finish(ctx: &Ctx, rec: Recording) {
                 ctx.fail(format!("Mic lost. {} pastes {count}", paste::MANUAL_PASTE), 4000)
             }
             Ok(paste::Outcome::Pasted) if rec.capped => {
-                let generation = ctx.show("done", Some(format!("10-min limit. Pasted {count}")));
+                let generation = ctx.show(overlay::State::Done, Some(format!("10-min limit. Pasted {count}")));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 3000);
             }
             Ok(paste::Outcome::Pasted) => {
-                let generation = ctx.show("done", Some(count));
+                let generation = ctx.show(overlay::State::Done, Some(count));
                 hide_later(ctx.app.clone(), ctx.shared.clone(), generation, 700);
             }
             // Focus moved, so the shortcut for the original app may be wrong.
@@ -817,4 +839,58 @@ fn log_error(e: &anyhow::Error, spoken: Duration, warm_age: Option<Duration>) {
         "reused_connection_age_ms": warm_age.map(|d| d.as_millis()),
     });
     let _ = writeln!(file, "{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn problem_fix_and_clear_match_area() {
+        let dir = std::env::temp_dir().join(format!("dictate-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let dict = dictionary::Store::new(dir.join("dictionary.txt"));
+        let s = Shared::new(Settings::default(), dict, None);
+
+        s.set_problem(ProblemArea::Mic, "Windows is blocking the microphone.");
+        assert_eq!(s.problem().unwrap().fix, Some(ProblemFix::Privacy));
+
+        s.set_problem(ProblemArea::Mic, "No sound came from this microphone.");
+        assert_eq!(s.problem().unwrap().fix, Some(ProblemFix::Sound));
+
+        s.clear_problem(ProblemArea::Key);
+        assert!(s.problem().is_some());
+
+        s.clear_problem(ProblemArea::Mic);
+        assert!(s.problem().is_none());
+
+        s.set_problem(ProblemArea::Key, "Rejected");
+        assert_eq!(s.problem().unwrap().fix, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retryable_skips_auth_and_api_errors() {
+        assert!(!retryable(&anyhow::anyhow!("Gemini rejected the API key")));
+        assert!(!retryable(&anyhow::anyhow!("Gemini error: invalid")));
+        assert!(retryable(&anyhow::anyhow!("Gemini closed the connection")));
+    }
+
+    #[test]
+    fn short_term_caps_unicode_length() {
+        assert_eq!(short_term("short"), "short");
+        let long = "a".repeat(50);
+        let capped = short_term(&long);
+        assert_eq!(capped.chars().count(), 40);
+        assert!(capped.ends_with('…'));
+    }
+
+    #[test]
+    fn friendly_audio_classifies_causes() {
+        let (_, denied) = friendly_audio("Access is denied (0x80070005)");
+        assert!(denied.contains("blocking"));
+        let (_, missing) = friendly_audio("No microphone found");
+        assert!(missing.contains("Plug one in"));
+    }
 }

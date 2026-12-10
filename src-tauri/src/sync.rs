@@ -48,20 +48,28 @@ enum Status {
     Failed,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SyncStatus {
+    pub active: bool,
+    pub label: String,
+}
+
 static STATUS: Mutex<Status> = Mutex::new(Status::Off);
 
-/// One line for the Settings window.
-pub fn status() -> String {
+/// Structured status for the Settings window.
+pub fn status() -> SyncStatus {
     match *STATUS.lock().unwrap() {
-        Status::Off => "Only on this device".into(),
-        Status::Failed => "Sync paused. Retrying".into(),
+        Status::Off => SyncStatus { active: false, label: "Only on this device".into() },
+        Status::Failed => SyncStatus { active: true, label: "Sync paused. Retrying".into() },
         Status::Synced(at) => {
             let mins = at.elapsed().map(|d| d.as_secs() / 60).unwrap_or(0);
-            match mins {
+            let label = match mins {
                 0 => "Synced just now".into(),
                 1 => "Synced 1 min ago".into(),
                 m => format!("Synced {m} min ago"),
-            }
+            };
+            SyncStatus { active: true, label }
         }
     }
 }
