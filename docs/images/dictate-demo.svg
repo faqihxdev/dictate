@@ -326,23 +326,23 @@
 @keyframes cap-idle {
   0% { opacity: 1; }
   4.762% { opacity: 1; }
-  5.905% { opacity: 0; }
-  92.381% { opacity: 0; }
-  93.81% { opacity: 1; }
+  5.714% { opacity: 0; }
+  93.524% { opacity: 0; }
+  94.952% { opacity: 1; }
   100% { opacity: 1; }
 }
 @keyframes cap-quote {
   0% { opacity: 0; }
-  4.762% { opacity: 0; }
-  6.19% { opacity: 1; }
+  5.714% { opacity: 0; }
+  7.143% { opacity: 1; }
   54.762% { opacity: 1; }
-  55.905% { opacity: 0; }
+  55.714% { opacity: 0; }
   100% { opacity: 0; }
 }
 @keyframes cap-done {
   0% { opacity: 0; }
-  55.238% { opacity: 0; }
-  56.667% { opacity: 1; }
+  55.714% { opacity: 0; }
+  57.143% { opacity: 1; }
   92.381% { opacity: 1; }
   93.524% { opacity: 0; }
   100% { opacity: 0; }
@@ -421,16 +421,16 @@
 }
 @keyframes ins {
   0% { transform: translateX(0); }
-  54.762% { transform: translateX(0); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
-  55.619% { transform: translateX(387.6px); }
-  93.143% { transform: translateX(387.6px); animation-timing-function: cubic-bezier(.42,0,.58,1); }
-  96% { transform: translateX(0); }
+  54.762% { transform: translateX(0); }
+  54.771% { transform: translateX(387.6px); }
+  94.286% { transform: translateX(387.6px); animation-timing-function: cubic-bezier(.42,0,.58,1); }
+  97.143% { transform: translateX(0); }
   100% { transform: translateX(0); }
 }
 @keyframes pasted-op {
   0% { opacity: 0; }
   54.762% { opacity: 0; }
-  55.619% { opacity: 1; }
+  54.771% { opacity: 1; }
   92.381% { opacity: 1; }
   94.286% { opacity: 0; }
   100% { opacity: 0; }
@@ -446,7 +446,7 @@
 @keyframes hl {
   0% { opacity: 0; }
   54.762% { opacity: 0; }
-  55.619% { opacity: 1; }
+  54.771% { opacity: 1; }
   61.429% { opacity: 1; animation-timing-function: cubic-bezier(.42,0,.58,1); }
   72.857% { opacity: 0; }
   100% { opacity: 0; }
@@ -455,16 +455,16 @@
   0% { opacity: 1; }
   54.762% { opacity: 1; }
   54.771% { opacity: 0; }
-  96% { opacity: 0; }
-  96.01% { opacity: 1; }
+  97.143% { opacity: 0; }
+  97.152% { opacity: 1; }
   100% { opacity: 1; }
 }
 @keyframes col-b {
   0% { opacity: 0; }
   54.762% { opacity: 0; }
   54.771% { opacity: 1; }
-  96% { opacity: 1; }
-  96.01% { opacity: 0; }
+  97.143% { opacity: 1; }
+  97.152% { opacity: 0; }
   100% { opacity: 0; }
 }
       @media (prefers-reduced-motion: reduce) {
@@ -507,18 +507,18 @@
     <text x="58" y="356">8</text>
   </g>
   <g class="mono" font-size="17">
-    <text x="88" y="132" textLength="193.8" lengthAdjust="spacingAndGlyphs" font-weight="600"><tspan fill="#6a6a6a">#</tspan> <tspan fill="#ececec">Release checklist</tspan></text>
-    <text x="88" y="196" fill="#c7c7c7" textLength="224.4" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Bump the version and</text>
-    <text x="88" y="228" fill="#c7c7c7" textLength="285.6" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Tag the release on GitHub.</text>
-    <text x="88" y="260" fill="#c7c7c7" textLength="214.2" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Post the changelog.</text>
-    <text x="88" y="324" textLength="163.2" lengthAdjust="spacingAndGlyphs" font-weight="600"><tspan fill="#6a6a6a">##</tspan> <tspan fill="#ececec">After release</tspan></text>
-    <text x="88" y="356" fill="#c7c7c7" textLength="326.4" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Watch the error log for a day.</text>
+    <text x="88" y="132" textLength="193.8" lengthAdjust="spacing" font-weight="600"><tspan fill="#6a6a6a">#</tspan> <tspan fill="#ececec">Release checklist</tspan></text>
+    <text x="88" y="196" fill="#c7c7c7" textLength="224.4" lengthAdjust="spacing"><tspan fill="#6a6a6a">-</tspan> Bump the version and</text>
+    <text x="88" y="228" fill="#c7c7c7" textLength="285.6" lengthAdjust="spacing"><tspan fill="#6a6a6a">-</tspan> Tag the release on GitHub.</text>
+    <text x="88" y="260" fill="#c7c7c7" textLength="214.2" lengthAdjust="spacing"><tspan fill="#6a6a6a">-</tspan> Post the changelog.</text>
+    <text x="88" y="324" textLength="163.2" lengthAdjust="spacing" font-weight="600"><tspan fill="#6a6a6a">##</tspan> <tspan fill="#ececec">After release</tspan></text>
+    <text x="88" y="356" fill="#c7c7c7" textLength="326.4" lengthAdjust="spacing"><tspan fill="#6a6a6a">-</tspan> Watch the error log for a day.</text>
     <g class="a ins" transform="translate(387.6 0)">
-      <text x="322.6" y="196" fill="#c7c7c7" textLength="163.2" lengthAdjust="spacingAndGlyphs">before you push.</text>
-      <rect x="311.4" y="180" width="2" height="21" fill="#e9e9e9" class="blink"/>
+      <text x="322.6" y="196" fill="#c7c7c7" textLength="163.2" lengthAdjust="spacing">before you push.</text>
+      <rect x="313.6" y="180" width="1.6" height="21" fill="#e9e9e9" class="blink"/>
     </g>
-    <rect class="a hl" x="319.6" y="179" width="383.4" height="23" rx="4" fill="#fff" fill-opacity=".08" opacity="0"/>
-    <text class="a pasted" x="322.6" y="196" fill="#ffffff" textLength="377.4" lengthAdjust="spacingAndGlyphs">check the Tauri build with pnpm check</text>
+    <rect class="a hl" x="319.6" y="179" width="383.4" height="23" rx="4" fill="#fff" fill-opacity=".055" opacity="0"/>
+    <text class="a pasted" x="322.6" y="196" fill="#ffffff" textLength="377.4" lengthAdjust="spacing">check the Tauri build with pnpm check</text>
   </g>
 
   <!-- Status bar -->
@@ -574,7 +574,7 @@
         </g>
         <g class="a show-done">
           <path d="M1.5 5.2l2.3 2.3L8.5 2.8" transform="translate(-30.75 -22.5) scale(1.2)" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <text x="-9.75" y="-11.8" font-size="12" font-weight="500" fill="#e6e6e6" textLength="41.5" lengthAdjust="spacingAndGlyphs">7 words</text>
+          <text x="-9.75" y="-11.8" font-size="12" font-weight="500" fill="#e6e6e6" textLength="41.5" lengthAdjust="spacing">7 words</text>
         </g>
       </g>
     </g>
@@ -588,16 +588,16 @@
   <g font-size="14">
     <text class="a cap-idle muted" x="112" y="548" opacity="0">Hold Caps Lock in any app and talk</text>
     <g class="a cap-quote" opacity="0">
-      <text class="a w0" x="112" y="548" textLength="42" lengthAdjust="spacingAndGlyphs">“Check</text>
-      <text class="a w1" x="158" y="548" textLength="20" lengthAdjust="spacingAndGlyphs">the</text>
-      <text class="a w2" x="182" y="548" textLength="30" lengthAdjust="spacingAndGlyphs">Tauri</text>
-      <text class="a w3" x="216" y="548" textLength="30" lengthAdjust="spacingAndGlyphs">build</text>
-      <text class="a w4" x="250" y="548" textLength="26" lengthAdjust="spacingAndGlyphs">with</text>
-      <text class="a w5" x="280" y="548" textLength="38" lengthAdjust="spacingAndGlyphs">npm…</text>
-      <text class="a w6" x="322" y="548" textLength="16" lengthAdjust="spacingAndGlyphs">no</text>
-      <text class="a w7" x="342" y="548" textLength="28" lengthAdjust="spacingAndGlyphs">wait,</text>
-      <text class="a w8" x="374" y="548" textLength="36" lengthAdjust="spacingAndGlyphs">pnpm</text>
-      <text class="a w9" x="414" y="548" textLength="39" lengthAdjust="spacingAndGlyphs">check”</text>
+      <text class="a w0" x="112" y="548" textLength="42" lengthAdjust="spacing">“Check</text>
+      <text class="a w1" x="158" y="548" textLength="20" lengthAdjust="spacing">the</text>
+      <text class="a w2" x="182" y="548" textLength="30" lengthAdjust="spacing">Tauri</text>
+      <text class="a w3" x="216" y="548" textLength="30" lengthAdjust="spacing">build</text>
+      <text class="a w4" x="250" y="548" textLength="26" lengthAdjust="spacing">with</text>
+      <text class="a w5" x="280" y="548" textLength="38" lengthAdjust="spacing">npm…</text>
+      <text class="a w6" x="322" y="548" textLength="16" lengthAdjust="spacing">no</text>
+      <text class="a w7" x="342" y="548" textLength="28" lengthAdjust="spacing">wait,</text>
+      <text class="a w8" x="374" y="548" textLength="36" lengthAdjust="spacing">pnpm</text>
+      <text class="a w9" x="414" y="548" textLength="39" lengthAdjust="spacing">check”</text>
       <rect class="a strike" x="278" y="543" width="94" height="1.2" fill="#8a8a8a"/>
     </g>
     <text class="a cap-done muted" x="112" y="548">Let go: pasted at the cursor, fitted to the sentence · the editor kept focus</text>
