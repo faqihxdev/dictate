@@ -6,7 +6,7 @@ Dictate is a 2.3 MB bring-your-own-key desktop app, a good fit if you already ha
 
 [Checks](https://github.com/faqihxdev/dictate/actions/workflows/ci.yml)
 
-![Dictate mockup: hold Caps Lock to stream audio, self-correct speech, and paste fitted text without stealing focus.](docs/images/dictate-demo.svg)
+![Dictate demo: hold Caps Lock to stream audio, then paste fitted text at the cursor without taking focus.](docs/images/dictate-demo.svg)
 
 ## Architecture
 
