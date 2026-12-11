@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560" role="img" aria-labelledby="demo-title demo-desc">
+  <title id="demo-title">Dictate in action</title>
+  <desc id="demo-desc">An editor stays focused while the user holds Caps Lock to speak. A monochrome floating pill appears at the bottom center with animated audio bars while streaming audio to Gemini Transcribe Live 1. On release, three pulsing dots appear briefly, then the cleaned, self-corrected transcript pastes directly into the editor fitted to the text before the cursor, followed by a check mark and word count.</desc>
+  <defs>
+    <filter id="pill-shadow" x="-20%" y="-40%" width="140%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.65"/>
+    </filter>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .mono text, text.mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+      .muted { fill: #868686; }
+      .ink { fill: #e9e9e9; }
+
+      /* 9s loop:
+         0-42%   holding Caps Lock + listening waveform + spoken caption
+         42-57%  released + finishing dots
+         57-88%  pasted into editor + pill done ("7 words")
+         88-100% brief pause before next loop */
+      .pill-group { animation: pill-vis 9s ease-in-out infinite; }
+      .pill-bg-listen { animation: bg-listen 9s infinite; }
+      .pill-bg-finish { opacity: 0; animation: bg-finish 9s infinite; }
+      .pill-bg-done { opacity: 0; animation: bg-done 9s infinite; }
+
+      .bars-layer { animation: layer-listen 9s infinite; }
+      .dots-layer { opacity: 0; animation: layer-finish 9s infinite; }
+      .done-layer { opacity: 0; animation: layer-done 9s infinite; }
+
+      .spoken-hint { animation: layer-listen 9s infinite; }
+      .pasted-text { opacity: 0; animation: pasted-vis 9s infinite; }
+      .caret-before { animation: caret-before 9s infinite; }
+      .caret-after { opacity: 0; animation: caret-after 9s infinite; }
+
+      .key-cap { animation: key-held 9s infinite; }
+      .key-label { animation: key-text 9s infinite; }
+      .st-listen { animation: layer-listen 9s infinite; }
+      .st-finish { opacity: 0; animation: layer-finish 9s infinite; }
+      .st-done { opacity: 0; animation: st-done 9s infinite; }
+
+      .bar { transform-box: fill-box; transform-origin: center; animation: bar-pulse 0.6s ease-in-out infinite alternate; }
+      .dot1 { animation: dot-pulse 0.9s ease-in-out infinite; }
+      .dot2 { animation: dot-pulse 0.9s ease-in-out 0.15s infinite; }
+      .dot3 { animation: dot-pulse 0.9s ease-in-out 0.30s infinite; }
+
+      @keyframes pill-vis {
+        0%, 84% { opacity: 1; transform: translateY(0px); }
+        90%, 96% { opacity: 0; transform: translateY(5px); }
+        100% { opacity: 1; transform: translateY(0px); }
+      }
+      @keyframes bg-listen {
+        0%, 42% { opacity: 1; }
+        43%, 97% { opacity: 0; }
+        100% { opacity: 1; }
+      }
+      @keyframes bg-finish {
+        0%, 41% { opacity: 0; }
+        42%, 57% { opacity: 1; }
+        58%, 100% { opacity: 0; }
+      }
+      @keyframes bg-done {
+        0%, 56% { opacity: 0; }
+        57%, 88% { opacity: 1; }
+        90%, 100% { opacity: 0; }
+      }
+      @keyframes layer-listen {
+        0%, 41% { opacity: 1; }
+        43%, 97% { opacity: 0; }
+        100% { opacity: 1; }
+      }
+      @keyframes layer-finish {
+        0%, 41% { opacity: 0; }
+        43%, 56% { opacity: 1; }
+        58%, 100% { opacity: 0; }
+      }
+      @keyframes layer-done {
+        0%, 56% { opacity: 0; }
+        58%, 84% { opacity: 1; }
+        88%, 100% { opacity: 0; }
+      }
+      @keyframes pasted-vis {
+        0%, 56% { opacity: 0; }
+        58%, 93% { opacity: 1; }
+        96%, 100% { opacity: 0; }
+      }
+      @keyframes caret-before {
+        0%, 56% { opacity: 1; }
+        58%, 95% { opacity: 0; }
+        96%, 100% { opacity: 1; }
+      }
+      @keyframes caret-after {
+        0%, 56% { opacity: 0; }
+        58%, 93% { opacity: 1; }
+        96%, 100% { opacity: 0; }
+      }
+      @keyframes key-held {
+        0%, 41% { fill: #e8e8e8; stroke: #ffffff; }
+        43%, 97% { fill: #1c1c1c; stroke: #3d3d3d; }
+        100% { fill: #e8e8e8; stroke: #ffffff; }
+      }
+      @keyframes key-text {
+        0%, 41% { fill: #111111; }
+        43%, 97% { fill: #bdbdbd; }
+        100% { fill: #111111; }
+      }
+      @keyframes st-done {
+        0%, 56% { opacity: 0; }
+        58%, 96% { opacity: 1; }
+        98%, 100% { opacity: 0; }
+      }
+      @keyframes bar-pulse {
+        0% { transform: scaleY(0.24); }
+        100% { transform: scaleY(1); }
+      }
+      @keyframes dot-pulse {
+        0%, 100% { opacity: 0.25; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; }
+        .pill-group, .pill-bg-done, .done-layer, .pasted-text, .caret-after, .st-done { opacity: 1 !important; }
+        .pill-bg-listen, .bars-layer, .spoken-hint, .caret-before, .st-listen { opacity: 0 !important; }
+        .key-cap { fill: #1c1c1c !important; stroke: #3d3d3d !important; }
+        .key-label { fill: #bdbdbd !important; }
+      }
+    </style>
+  </defs>
+
+  <!-- Main focused app window -->
+  <rect x=".5" y=".5" width="1079" height="519" rx="18" fill="#141414" stroke="#363636"/>
+  <!-- Title bar -->
+  <path d="M18 1H1062Q1079 1 1079 18V48H1V18Q1 1 18 1Z" fill="#0e0e0e"/>
+  <circle cx="28" cy="24" r="5.5" fill="#2c2c2c"/>
+  <circle cx="48" cy="24" r="5.5" fill="#2c2c2c"/>
+  <circle cx="68" cy="24" r="5.5" fill="#2c2c2c"/>
+  <rect x="98" y="10" width="184" height="38" rx="8" fill="#1b1b1b"/>
+  <text x="118" y="33" font-size="13.5" class="ink mono">prompt.md</text>
+  <text x="308" y="33" font-size="13.5" class="muted mono">README.md</text>
+  <text x="1048" y="33" font-size="12" class="muted" text-anchor="end">Focused window · never steals focus</text>
+  <path d="M1 48.5H1079" stroke="#282828"/>
+
+  <!-- Editor surface -->
+  <rect x="32" y="74" width="1016" height="330" rx="12" fill="#181818" stroke="#2f2f2f"/>
+  <path d="M33 116H1047" stroke="#272727"/>
+  <text x="54" y="100" font-size="13" fill="#a8a8a8" class="mono">Agent prompt</text>
+  <text x="1026" y="100" font-size="12" fill="#777" text-anchor="end">Cursor context read at release</text>
+
+  <!-- Line numbers -->
+  <g class="mono" font-size="17" fill="#525252" text-anchor="end">
+    <text x="70" y="168">1</text>
+    <text x="70" y="206">2</text>
+    <text x="70" y="244">3</text>
+  </g>
+
+  <!-- Editor text (exact textLength so carets align identically across OS fonts) -->
+  <text x="94" y="168" class="mono" font-size="19" fill="#b8b8b8" textLength="194" lengthAdjust="spacing">Can you check the</text>
+  <rect x="299" y="149" width="2.2" height="24" fill="#ffffff" class="caret-before"/>
+
+  <g class="pasted-text">
+    <text x="300" y="168" class="mono" font-size="19" fill="#ffffff" textLength="398" lengthAdjust="spacing">tauri config and run pnpm run test.</text>
+    <text x="94" y="208" font-size="14" fill="#868686">Fitted mid-sentence: lowercase start, no double space, npm self-corrected to pnpm.</text>
+  </g>
+  <rect x="701" y="149" width="2.2" height="24" fill="#ffffff" class="caret-after"/>
+
+  <!-- Spoken audio caption while holding Caps Lock -->
+  <g class="spoken-hint">
+    <rect x="190" y="346" width="700" height="36" rx="18" fill="#111111" stroke="#2a2a2a"/>
+    <text x="540" y="369" font-size="13.5" fill="#b9b9b9" text-anchor="middle">Spoken: "Tauri config and run npm run test, actually make that pnpm."</text>
+  </g>
+
+  <!-- Floating Dictate overlay pill (bottom center of window) -->
+  <g class="pill-group" filter="url(#pill-shadow)">
+    <rect class="pill-bg-listen" x="454" y="446" width="172" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
+    <rect class="pill-bg-finish" x="498" y="446" width="84" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
+    <rect class="pill-bg-done" x="472" y="446" width="136" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
+
+    <g class="bars-layer" fill="#ffffff">
+      <rect class="bar" x="486" y="459" width="2.5" height="14" rx="1.2" style="animation-delay:0.00s"/>
+      <rect class="bar" x="493" y="456" width="2.5" height="20" rx="1.2" style="animation-delay:0.12s"/>
+      <rect class="bar" x="500" y="454" width="2.5" height="24" rx="1.2" style="animation-delay:0.25s"/>
+      <rect class="bar" x="507" y="457" width="2.5" height="18" rx="1.2" style="animation-delay:0.08s"/>
+      <rect class="bar" x="514" y="453" width="2.5" height="26" rx="1.2" style="animation-delay:0.31s"/>
+      <rect class="bar" x="521" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.17s"/>
+      <rect class="bar" x="528" y="452" width="2.5" height="28" rx="1.2" style="animation-delay:0.42s"/>
+      <rect class="bar" x="535" y="454" width="2.5" height="24" rx="1.2" style="animation-delay:0.06s"/>
+      <rect class="bar" x="542" y="452" width="2.5" height="28" rx="1.2" style="animation-delay:0.22s"/>
+      <rect class="bar" x="549" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.36s"/>
+      <rect class="bar" x="556" y="453" width="2.5" height="26" rx="1.2" style="animation-delay:0.14s"/>
+      <rect class="bar" x="563" y="457" width="2.5" height="18" rx="1.2" style="animation-delay:0.29s"/>
+      <rect class="bar" x="570" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.09s"/>
+      <rect class="bar" x="577" y="456" width="2.5" height="20" rx="1.2" style="animation-delay:0.39s"/>
+      <rect class="bar" x="584" y="458" width="2.5" height="16" rx="1.2" style="animation-delay:0.19s"/>
+      <rect class="bar" x="591" y="460" width="2.5" height="12" rx="1.2" style="animation-delay:0.04s"/>
+    </g>
+
+    <g class="dots-layer" fill="#ffffff">
+      <circle class="dot1" cx="526" cy="466" r="3.2"/>
+      <circle class="dot2" cx="540" cy="466" r="3.2"/>
+      <circle class="dot3" cx="554" cy="466" r="3.2"/>
+    </g>
+
+    <g class="done-layer">
+      <path d="M502 466.5 l4 4 l8.5 -9" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="525" y="471" font-size="14.5" font-weight="500" fill="#ffffff">7 words</text>
+    </g>
+  </g>
+
+  <!-- Footer status strip outside window -->
+  <rect class="key-cap" x="16" y="530" width="84" height="24" rx="6" fill="#e8e8e8" stroke="#ffffff"/>
+  <text class="key-label mono" x="58" y="546" font-size="11.5" font-weight="600" text-anchor="middle" fill="#111111">Caps Lock</text>
+  <g font-size="13.5" class="muted">
+    <text x="112" y="547" class="st-listen">Holding Caps Lock · streaming 16 kHz PCM to Gemini Transcribe Live 1</text>
+    <text x="112" y="547" class="st-finish">Released · reading cursor context and finalising transcript</text>
+    <text x="112" y="547" class="st-done">Pasted at cursor · clipboard restored · window focus unchanged</text>
+  </g>
+</svg>

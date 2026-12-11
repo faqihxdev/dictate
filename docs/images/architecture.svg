@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="dictate-arch-title dictate-arch-desc">
+  <title id="dictate-arch-title">Dictate architecture</title>
+  <desc id="dictate-arch-desc">Global keyboard hooks and a 16 kHz cpal audio capture thread feed the Rust Tauri controller. The controller streams raw PCM over a pre-warmed WebSocket to Gemini Transcribe Live 1, reads text around the cursor via Win32 UIA or macOS Accessibility to fit casing and spacing, pastes through the clipboard without taking focus, drives a non-activating overlay pill and on-demand Settings window over typed Tauri IPC, and syncs dictionary.txt in the background with a Cloudflare Worker Durable Object.</desc>
+  <defs>
+    <marker id="d-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#aaa" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .node { fill: #171717; stroke: #3b3b3b; stroke-width: 1.5; }
+      .accent { fill: #202020; stroke: #626262; stroke-width: 1.5; }
+      .name { fill: #ededed; font-size: 20px; font-weight: 600; }
+      .detail { fill: #c0c0c0; font-size: 15px; }
+      .caption { fill: #9b9b9b; font-size: 13.5px; }
+      .edge { fill: none; stroke: #aaa; stroke-width: 2; marker-end: url(#d-arrow); stroke-linejoin: round; }
+      .both { marker-start: url(#d-arrow); }
+    </style>
+  </defs>
+
+  <rect width="1280" height="640" rx="16" fill="#0c0c0c"/>
+  <text x="40" y="42" fill="#ededed" font-size="18" font-weight="600">Dictate architecture</text>
+
+  <!-- Edges -->
+  <path class="edge" d="M 300 155 H 372 V 255 H 440"/>
+  <path class="edge" d="M 300 330 H 440"/>
+  <path class="edge both" d="M 300 515 H 440"/>
+  <path class="edge both" d="M 600 415 V 465"/>
+  <path class="edge both" d="M 760 255 H 812 V 145 H 900"/>
+  <path class="edge both" d="M 760 325 H 900"/>
+  <path class="edge both" d="M 760 385 H 812 V 505 H 900"/>
+
+  <!-- Edge captions -->
+  <text class="caption" x="312" y="143">Key events</text>
+  <text class="caption" x="312" y="317">16 kHz PCM</text>
+  <text class="caption" x="312" y="502">File watch</text>
+  <text class="caption" x="614" y="445">Vocab &amp; state</text>
+  <text class="caption" x="818" y="133">WSS stream</text>
+  <text class="caption" x="774" y="312">Around + paste</text>
+  <text class="caption" x="818" y="493">Typed IPC</text>
+
+  <!-- Left column -->
+  <rect class="node" x="40" y="95" width="260" height="120" rx="10"/>
+  <text class="name" x="60" y="131">Global hotkey</text>
+  <text class="detail" x="60" y="160">Win32 hook · macOS CGEventTap</text>
+  <text class="caption" x="60" y="188">Hold, double-tap, Esc, Ctrl+Caps</text>
+
+  <rect class="node" x="40" y="270" width="260" height="120" rx="10"/>
+  <text class="name" x="60" y="306">Audio capture</text>
+  <text class="detail" x="60" y="335">cpal thread · 16 kHz mono</text>
+  <text class="caption" x="60" y="363">300 ms pre-roll · Xrun recovery</text>
+
+  <rect class="node" x="40" y="455" width="260" height="120" rx="10"/>
+  <text class="name" x="60" y="491">Local store</text>
+  <text class="detail" x="60" y="520">dictionary.txt · settings.json</text>
+  <text class="caption" x="60" y="548">CredMan (Win) · 0600 file (Mac)</text>
+
+  <!-- Center controller -->
+  <rect class="accent" x="440" y="210" width="320" height="205" rx="10"/>
+  <text class="name" x="462" y="248">Dictate controller</text>
+  <text class="detail" x="462" y="279">Rust + Tauri · async state machine</text>
+  <text class="caption" x="462" y="311">Pre-warmed session (45 s TTL)</text>
+  <text class="caption" x="462" y="336">Silence guard · 1× auto-retry</text>
+  <text class="caption" x="462" y="361">history.jsonl · errors.jsonl</text>
+  <text class="caption" x="462" y="386">Single-source types/ipc.d.ts</text>
+
+  <!-- Bottom center sync -->
+  <rect class="node" x="440" y="465" width="320" height="110" rx="10"/>
+  <text class="name" x="462" y="501">Dictionary sync</text>
+  <text class="detail" x="462" y="530">Background thread ↔ Cloudflare Worker</text>
+  <text class="caption" x="462" y="556">Durable Object · last-writer-wins merge</text>
+
+  <!-- Right column -->
+  <rect class="accent" x="900" y="85" width="340" height="120" rx="10"/>
+  <text class="name" x="920" y="121">Gemini Transcribe Live 1</text>
+  <text class="detail" x="920" y="150">v1beta BidiGenerateContent</text>
+  <text class="caption" x="920" y="178">SMART / VERBATIM · 1,000-term vocab</text>
+
+  <rect class="node" x="900" y="265" width="340" height="120" rx="10"/>
+  <text class="name" x="920" y="301">Cursor fit &amp; paste</text>
+  <text class="detail" x="920" y="330">Win32 UIA / macOS AX · fit.rs</text>
+  <text class="caption" x="920" y="358">Clipboard paste &amp; restore · keeps focus</text>
+
+  <rect class="node" x="900" y="445" width="340" height="120" rx="10"/>
+  <text class="name" x="920" y="481">Non-activating UI</text>
+  <text class="detail" x="920" y="510">Pill (WS_EX_NOACTIVATE / NSPanel)</text>
+  <text class="caption" x="920" y="538">On-demand Settings · click-through</text>
+</svg>
