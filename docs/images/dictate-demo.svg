@@ -583,23 +583,23 @@
   <!-- Strip below the window -->
   <g class="a key-press">
     <rect class="a key-cap" x="16.5" y="533.5" width="83" height="23" rx="5.5" fill="#1c1c1c" stroke="#3d3d3d"/>
-    <text class="a key-label mono" x="58" y="549" font-size="11.5" font-weight="600" text-anchor="middle" fill="#bdbdbd">Caps Lock</text>
+    <text class="a key-label mono" x="58" y="548.5" font-size="11.5" font-weight="600" text-anchor="middle" fill="#bdbdbd">Caps Lock</text>
   </g>
   <g font-size="14">
-    <text class="a cap-idle muted" x="112" y="548" opacity="0">Hold Caps Lock in any app and talk</text>
+    <text class="a cap-idle muted" x="112" y="550" opacity="0">Hold Caps Lock in any app and talk</text>
     <g class="a cap-quote" opacity="0">
-      <text class="a w0" x="112" y="548" textLength="42" lengthAdjust="spacing">“Check</text>
-      <text class="a w1" x="158" y="548" textLength="20" lengthAdjust="spacing">the</text>
-      <text class="a w2" x="182" y="548" textLength="30" lengthAdjust="spacing">Tauri</text>
-      <text class="a w3" x="216" y="548" textLength="30" lengthAdjust="spacing">build</text>
-      <text class="a w4" x="250" y="548" textLength="26" lengthAdjust="spacing">with</text>
-      <text class="a w5" x="280" y="548" textLength="38" lengthAdjust="spacing">npm…</text>
-      <text class="a w6" x="322" y="548" textLength="16" lengthAdjust="spacing">no</text>
-      <text class="a w7" x="342" y="548" textLength="28" lengthAdjust="spacing">wait,</text>
-      <text class="a w8" x="374" y="548" textLength="36" lengthAdjust="spacing">pnpm</text>
-      <text class="a w9" x="414" y="548" textLength="39" lengthAdjust="spacing">check”</text>
-      <rect class="a strike" x="278" y="543" width="94" height="1.2" fill="#8a8a8a"/>
+      <text class="a w0" x="112" y="550" textLength="42" lengthAdjust="spacing">“Check</text>
+      <text class="a w1" x="158" y="550" textLength="20" lengthAdjust="spacing">the</text>
+      <text class="a w2" x="182" y="550" textLength="30" lengthAdjust="spacing">Tauri</text>
+      <text class="a w3" x="216" y="550" textLength="30" lengthAdjust="spacing">build</text>
+      <text class="a w4" x="250" y="550" textLength="26" lengthAdjust="spacing">with</text>
+      <text class="a w5" x="280" y="550" textLength="38" lengthAdjust="spacing">npm…</text>
+      <text class="a w6" x="322" y="550" textLength="16" lengthAdjust="spacing">no</text>
+      <text class="a w7" x="342" y="550" textLength="28" lengthAdjust="spacing">wait,</text>
+      <text class="a w8" x="374" y="550" textLength="36" lengthAdjust="spacing">pnpm</text>
+      <text class="a w9" x="414" y="550" textLength="39" lengthAdjust="spacing">check”</text>
+      <rect class="a strike" x="278" y="545" width="94" height="1.2" fill="#8a8a8a"/>
     </g>
-    <text class="a cap-done muted" x="112" y="548">Let go: pasted at the cursor, fitted to the sentence · the editor kept focus</text>
+    <text class="a cap-done muted" x="112" y="550">Let go: pasted at the cursor, fitted to the sentence · the editor kept focus</text>
   </g>
 </svg>
