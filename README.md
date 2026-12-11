@@ -2,7 +2,7 @@
 
 A native Windows and macOS tray app for low-latency voice dictation, powered by Gemini Transcribe Live 1.
 
-Dictate replaces subscription dictation tools like Wispr Flow with a 2.3 MB installer and your own Gemini API key. It streams 16 kHz audio over a pre-warmed WebSocket, applies smart formatting and custom vocabulary, adapts to the text around your cursor, and pastes into whatever app has focus without taking focus.
+Dictate is a 2.3 MB bring-your-own-key desktop app, a good fit if you already have a Gemini subscription with API credits or a Google AI Studio key. It streams 16 kHz audio over a pre-warmed WebSocket, applies smart formatting and custom vocabulary, adapts to the text around your cursor, and pastes into whatever app has focus without taking focus.
 
 [Checks](https://github.com/faqihxdev/dictate/actions/workflows/ci.yml)
 
@@ -33,9 +33,9 @@ A single Rust and Tauri process owns the global keyboard hook, a dedicated `cpal
 
 ## Performance and cost
 
-![Streaming Word Error Rate, post-speech latency, and cost across speech-to-text APIs](docs/images/performance.svg)
+![Gemini Transcribe Live 1 compared with Gemini 3.5 Transcribe Live on accuracy, latency, and cost](docs/images/performance.svg)
 
-Accuracy, post-EOS latency, and price per 1,000 minutes come from the [Artificial Analysis Streaming STT leaderboard](https://artificialanalysis.ai/speech-to-text/streaming) (December 2026) and [Google AI Studio pricing](https://aistudio.google.com/docs/pricing#gemini-transcribe-live-1). Gemini Transcribe Live 1 sits at 2.58% AA-WER overall (down 35.5% from Gemini 3.5 Transcribe Live at 4.00%) and ranks first of 55 streaming models on AA-AgentTalk at 1.68% WER.
+Accuracy and post-speech latency come from the [Artificial Analysis Streaming STT leaderboard](https://artificialanalysis.ai/speech-to-text/streaming) (December 2026) and the [Gemini Transcribe 1 evaluation report](https://storage.googleapis.com/deepmind-media/gemini/gemini_transcribe_1_model_evaluation.pdf); pricing comes from [Google AI Studio](https://aistudio.google.com/docs/pricing#gemini-transcribe-live-1). Moving from Gemini 3.5 Transcribe Live to Gemini Transcribe Live 1 cuts overall streaming WER from 4.00% to 2.58% (1.68% on short AA-AgentTalk utterances), improves background-speech robustness on SVQ from 14.39% to 11.88%, lowers post-speech finalisation from 395 ms to 330 ms, and drops token rates by 29%.
 
 Paid-tier billing is $2.50 per 1M audio input tokens and $15.00 per 1M text output tokens, or roughly $0.0064 per minute ($0.38 per hour). At 200 minutes of dictation a month, API usage costs about $1.05 to $1.30. Google AI Studio also offers a free tier at 50,000 TPM (Google may use free-tier audio to improve products; paid-tier data is not used). Every dictation logs `release_to_text_ms` and `release_to_paste_ms` to `history.jsonl` in the app's data folder so you can measure real latency on your own hardware.
 

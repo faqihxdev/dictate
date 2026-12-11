@@ -1,214 +1,605 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560" role="img" aria-labelledby="demo-title demo-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560" role="img" aria-labelledby="demo-title demo-description">
   <title id="demo-title">Dictate in action</title>
-  <desc id="demo-desc">An editor stays focused while the user holds Caps Lock to speak. A monochrome floating pill appears at the bottom center with animated audio bars while streaming audio to Gemini Transcribe Live 1. On release, three pulsing dots appear briefly, then the cleaned, self-corrected transcript pastes directly into the editor fitted to the text before the cursor, followed by a check mark and word count.</desc>
+  <desc id="demo-description">A Markdown editor keeps focus with the cursor mid-sentence after “Bump the version and”. The user holds Caps Lock and says “Check the Tauri build with npm… no wait, pnpm check”. A small black pill rises at the bottom centre with an 18-bar level meter that follows the speech. On release it narrows to three pulsing dots, then the corrected transcript pastes at the cursor as “check the Tauri build with pnpm check”, in lowercase, with a leading space and no full stop because the sentence carries on. The pill shows a check and “7 words”, then fades out.</desc>
   <defs>
-    <filter id="pill-shadow" x="-20%" y="-40%" width="140%" height="200%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.65"/>
+    <filter id="pill-shadow" x="-40%" y="-60%" width="180%" height="240%">
+      <feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#000" flood-opacity=".4"/>
     </filter>
     <style>
       text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
       .mono text, text.mono { font-family: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace; }
+      .pill text { font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif; }
       .muted { fill: #868686; }
       .ink { fill: #e9e9e9; }
-
-      /* 9s loop:
-         0-42%   holding Caps Lock + listening waveform + spoken caption
-         42-57%  released + finishing dots
-         57-88%  pasted into editor + pill done ("7 words")
-         88-100% brief pause before next loop */
-      .pill-group { animation: pill-vis 9s ease-in-out infinite; }
-      .pill-bg-listen { animation: bg-listen 9s infinite; }
-      .pill-bg-finish { opacity: 0; animation: bg-finish 9s infinite; }
-      .pill-bg-done { opacity: 0; animation: bg-done 9s infinite; }
-
-      .bars-layer { animation: layer-listen 9s infinite; }
-      .dots-layer { opacity: 0; animation: layer-finish 9s infinite; }
-      .done-layer { opacity: 0; animation: layer-done 9s infinite; }
-
-      .spoken-hint { animation: layer-listen 9s infinite; }
-      .pasted-text { opacity: 0; animation: pasted-vis 9s infinite; }
-      .caret-before { animation: caret-before 9s infinite; }
-      .caret-after { opacity: 0; animation: caret-after 9s infinite; }
-
-      .key-cap { animation: key-held 9s infinite; }
-      .key-label { animation: key-text 9s infinite; }
-      .st-listen { animation: layer-listen 9s infinite; }
-      .st-finish { opacity: 0; animation: layer-finish 9s infinite; }
-      .st-done { opacity: 0; animation: st-done 9s infinite; }
-
-      .bar { transform-box: fill-box; transform-origin: center; animation: bar-pulse 0.6s ease-in-out infinite alternate; }
-      .dot1 { animation: dot-pulse 0.9s ease-in-out infinite; }
-      .dot2 { animation: dot-pulse 0.9s ease-in-out 0.15s infinite; }
-      .dot3 { animation: dot-pulse 0.9s ease-in-out 0.30s infinite; }
-
-      @keyframes pill-vis {
-        0%, 84% { opacity: 1; transform: translateY(0px); }
-        90%, 96% { opacity: 0; transform: translateY(5px); }
-        100% { opacity: 1; transform: translateY(0px); }
-      }
-      @keyframes bg-listen {
-        0%, 42% { opacity: 1; }
-        43%, 97% { opacity: 0; }
-        100% { opacity: 1; }
-      }
-      @keyframes bg-finish {
-        0%, 41% { opacity: 0; }
-        42%, 57% { opacity: 1; }
-        58%, 100% { opacity: 0; }
-      }
-      @keyframes bg-done {
-        0%, 56% { opacity: 0; }
-        57%, 88% { opacity: 1; }
-        90%, 100% { opacity: 0; }
-      }
-      @keyframes layer-listen {
-        0%, 41% { opacity: 1; }
-        43%, 97% { opacity: 0; }
-        100% { opacity: 1; }
-      }
-      @keyframes layer-finish {
-        0%, 41% { opacity: 0; }
-        43%, 56% { opacity: 1; }
-        58%, 100% { opacity: 0; }
-      }
-      @keyframes layer-done {
-        0%, 56% { opacity: 0; }
-        58%, 84% { opacity: 1; }
-        88%, 100% { opacity: 0; }
-      }
-      @keyframes pasted-vis {
-        0%, 56% { opacity: 0; }
-        58%, 93% { opacity: 1; }
-        96%, 100% { opacity: 0; }
-      }
-      @keyframes caret-before {
-        0%, 56% { opacity: 1; }
-        58%, 95% { opacity: 0; }
-        96%, 100% { opacity: 1; }
-      }
-      @keyframes caret-after {
-        0%, 56% { opacity: 0; }
-        58%, 93% { opacity: 1; }
-        96%, 100% { opacity: 0; }
-      }
-      @keyframes key-held {
-        0%, 41% { fill: #e8e8e8; stroke: #ffffff; }
-        43%, 97% { fill: #1c1c1c; stroke: #3d3d3d; }
-        100% { fill: #e8e8e8; stroke: #ffffff; }
-      }
-      @keyframes key-text {
-        0%, 41% { fill: #111111; }
-        43%, 97% { fill: #bdbdbd; }
-        100% { fill: #111111; }
-      }
-      @keyframes st-done {
-        0%, 56% { opacity: 0; }
-        58%, 96% { opacity: 1; }
-        98%, 100% { opacity: 0; }
-      }
-      @keyframes bar-pulse {
-        0% { transform: scaleY(0.24); }
-        100% { transform: scaleY(1); }
-      }
-      @keyframes dot-pulse {
-        0%, 100% { opacity: 0.25; }
-        50% { opacity: 1; }
-      }
+      .a, .a * { animation-duration: 10.5s; animation-delay: -2.0s; animation-iteration-count: infinite; animation-timing-function: linear; }
+      .b { transform-box: fill-box; transform-origin: center; }
+      .mid, .strike { transform-box: fill-box; transform-origin: 0 50%; }
+      .mid { transform-origin: center; }
+      .pill-in { transform-box: view-box; transform-origin: 0 0; }
+      .blink { animation: blink 1.06s steps(1, end) infinite; }
+      @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0; } }
+      .b { animation-name: lv; }
+      .pill-in { animation-name: pill-in; }
+      .pill-op { animation-name: pill-op; }
+      .cap-l { animation-name: cap-l; }
+      .cap-r { animation-name: cap-r; }
+      .mid { animation-name: mid; }
+      .show-bars { animation-name: show-bars; }
+      .show-dots { animation-name: show-dots; }
+      .show-done { animation-name: show-done; }
+      .d0 { animation-name: dot0; }
+      .d1 { animation-name: dot1; }
+      .d2 { animation-name: dot2; }
+      .key-cap { animation-name: key-cap, key-stroke; }
+      .key-label { animation-name: key-label; }
+      .key-press { animation-name: key-press; }
+      .cap-idle { animation-name: cap-idle; }
+      .cap-quote { animation-name: cap-quote; }
+      .cap-done { animation-name: cap-done; }
+      .strike { animation-name: strike; }
+      .ins { animation-name: ins; }
+      .pasted { animation-name: pasted-op, pasted-fill; }
+      .hl { animation-name: hl; }
+      .col-a { animation-name: col-a; }
+      .col-b { animation-name: col-b; }
+      .w0 { animation-name: w0; }
+      .w1 { animation-name: w1; }
+      .w2 { animation-name: w2; }
+      .w3 { animation-name: w3; }
+      .w4 { animation-name: w4; }
+      .w5 { animation-name: w5; }
+      .w6 { animation-name: w6; }
+      .w7 { animation-name: w7; }
+      .w8 { animation-name: w8; }
+      .w9 { animation-name: w9; }
+@keyframes lv {
+  0% { transform: scaleY(0.12); }
+  7.143% { transform: scaleY(0.12); }
+  7.619% { transform: scaleY(0.44); }
+  8.095% { transform: scaleY(0.63); }
+  8.571% { transform: scaleY(0.71); }
+  9.048% { transform: scaleY(0.60); }
+  9.524% { transform: scaleY(0.35); }
+  10% { transform: scaleY(0.28); }
+  10.476% { transform: scaleY(0.37); }
+  10.952% { transform: scaleY(0.18); }
+  11.429% { transform: scaleY(0.56); }
+  11.905% { transform: scaleY(0.73); }
+  12.381% { transform: scaleY(0.63); }
+  12.857% { transform: scaleY(0.32); }
+  13.333% { transform: scaleY(0.52); }
+  13.81% { transform: scaleY(0.54); }
+  14.286% { transform: scaleY(0.30); }
+  14.762% { transform: scaleY(0.16); }
+  15.238% { transform: scaleY(0.54); }
+  15.714% { transform: scaleY(0.64); }
+  16.19% { transform: scaleY(0.65); }
+  16.667% { transform: scaleY(0.55); }
+  17.143% { transform: scaleY(0.32); }
+  17.619% { transform: scaleY(0.16); }
+  18.095% { transform: scaleY(0.43); }
+  18.571% { transform: scaleY(0.45); }
+  19.048% { transform: scaleY(0.24); }
+  19.524% { transform: scaleY(0.12); }
+  20% { transform: scaleY(0.55); }
+  20.476% { transform: scaleY(0.64); }
+  20.952% { transform: scaleY(0.47); }
+  21.429% { transform: scaleY(0.37); }
+  21.905% { transform: scaleY(0.64); }
+  22.381% { transform: scaleY(0.60); }
+  22.857% { transform: scaleY(0.36); }
+  23.333% { transform: scaleY(0.31); }
+  23.81% { transform: scaleY(0.43); }
+  24.286% { transform: scaleY(0.47); }
+  24.762% { transform: scaleY(0.43); }
+  25.238% { transform: scaleY(0.36); }
+  25.714% { transform: scaleY(0.19); }
+  26.19% { transform: scaleY(0.12); }
+  27.619% { transform: scaleY(0.12); }
+  28.095% { transform: scaleY(0.13); }
+  28.571% { transform: scaleY(0.12); }
+  29.048% { transform: scaleY(0.12); }
+  29.524% { transform: scaleY(0.54); }
+  30% { transform: scaleY(0.67); }
+  30.476% { transform: scaleY(0.58); }
+  30.952% { transform: scaleY(0.27); }
+  31.429% { transform: scaleY(0.34); }
+  31.905% { transform: scaleY(0.51); }
+  32.381% { transform: scaleY(0.58); }
+  32.857% { transform: scaleY(0.54); }
+  33.333% { transform: scaleY(0.32); }
+  33.81% { transform: scaleY(0.13); }
+  34.286% { transform: scaleY(0.12); }
+  34.762% { transform: scaleY(0.12); }
+  35.238% { transform: scaleY(0.33); }
+  35.714% { transform: scaleY(0.64); }
+  36.19% { transform: scaleY(0.69); }
+  36.667% { transform: scaleY(0.48); }
+  37.143% { transform: scaleY(0.44); }
+  37.619% { transform: scaleY(0.60); }
+  38.095% { transform: scaleY(0.48); }
+  38.571% { transform: scaleY(0.26); }
+  39.048% { transform: scaleY(0.60); }
+  39.524% { transform: scaleY(0.61); }
+  40% { transform: scaleY(0.36); }
+  40.476% { transform: scaleY(0.31); }
+  40.952% { transform: scaleY(0.51); }
+  41.429% { transform: scaleY(0.53); }
+  41.905% { transform: scaleY(0.43); }
+  42.381% { transform: scaleY(0.21); }
+  42.857% { transform: scaleY(0.12); }
+  43.333% { transform: scaleY(0.33); }
+  43.81% { transform: scaleY(0.53); }
+  44.286% { transform: scaleY(0.62); }
+  44.762% { transform: scaleY(0.61); }
+  45.238% { transform: scaleY(0.58); }
+  45.714% { transform: scaleY(0.44); }
+  46.19% { transform: scaleY(0.20); }
+  46.667% { transform: scaleY(0.12); }
+  99.524% { transform: scaleY(0.12); }
+  100% { transform: scaleY(0.12); }
+}
+@keyframes pill-in {
+  0% { transform: translateY(4px) scale(.96); }
+  4.762% { transform: translateY(4px) scale(.96); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  5.905% { transform: translateY(0) scale(1); }
+  61.429% { transform: translateY(0) scale(1); animation-timing-function: cubic-bezier(.42,0,1,1); }
+  62.381% { transform: translateY(3px) scale(1); }
+  63.333% { transform: translateY(4px) scale(.96); }
+  100% { transform: translateY(4px) scale(.96); }
+}
+@keyframes pill-op {
+  0% { opacity: 0; }
+  4.762% { opacity: 0; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  5.905% { opacity: 1; }
+  61.429% { opacity: 1; animation-timing-function: cubic-bezier(.42,0,1,1); }
+  62.381% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes cap-l {
+  0% { transform: translateX(-48px); }
+  48.571% { transform: translateX(-48px); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  49.905% { transform: translateX(-29px); }
+  54.762% { transform: translateX(-29px); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  56.095% { transform: translateX(-44.75px); }
+  64.286% { transform: translateX(-44.75px); }
+  64.381% { transform: translateX(-48px); }
+  100% { transform: translateX(-48px); }
+}
+@keyframes cap-r {
+  0% { transform: translateX(48px); }
+  48.571% { transform: translateX(48px); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  49.905% { transform: translateX(29px); }
+  54.762% { transform: translateX(29px); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  56.095% { transform: translateX(44.75px); }
+  64.286% { transform: translateX(44.75px); }
+  64.381% { transform: translateX(48px); }
+  100% { transform: translateX(48px); }
+}
+@keyframes mid {
+  0% { transform: scaleX(32.5); }
+  48.571% { transform: scaleX(32.5); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  49.905% { transform: scaleX(13.5); }
+  54.762% { transform: scaleX(13.5); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  56.095% { transform: scaleX(29.25); }
+  64.286% { transform: scaleX(29.25); }
+  64.381% { transform: scaleX(32.5); }
+  100% { transform: scaleX(32.5); }
+}
+@keyframes show-bars {
+  0% { opacity: 1; }
+  48.571% { opacity: 1; }
+  48.581% { opacity: 0; }
+  64.286% { opacity: 0; }
+  64.381% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes show-dots {
+  0% { opacity: 0; }
+  48.571% { opacity: 0; }
+  49.143% { opacity: 1; }
+  54.762% { opacity: 1; }
+  54.771% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes show-done {
+  0% { opacity: 0; }
+  54.762% { opacity: 0; }
+  55.619% { opacity: 1; }
+  64.286% { opacity: 1; }
+  64.381% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes dot0 {
+  0% { opacity: 1; }
+  48.571% { opacity: 0.25; }
+  48.857% { opacity: 0.26; }
+  49.143% { opacity: 0.28; }
+  49.429% { opacity: 0.31; }
+  49.714% { opacity: 0.36; }
+  50% { opacity: 0.42; }
+  50.286% { opacity: 0.50; }
+  50.571% { opacity: 0.58; }
+  50.857% { opacity: 0.67; }
+  51.143% { opacity: 0.75; }
+  51.429% { opacity: 0.83; }
+  51.714% { opacity: 0.89; }
+  52% { opacity: 0.94; }
+  52.286% { opacity: 0.97; }
+  52.571% { opacity: 0.99; }
+  52.857% { opacity: 1.00; }
+  53.143% { opacity: 0.99; }
+  53.429% { opacity: 0.97; }
+  53.714% { opacity: 0.94; }
+  54% { opacity: 0.89; }
+  54.286% { opacity: 0.83; }
+  54.571% { opacity: 0.75; }
+  54.857% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes dot1 {
+  0% { opacity: 1; }
+  48.571% { opacity: 1.00; }
+  48.857% { opacity: 1.00; }
+  49.143% { opacity: 1.00; }
+  49.429% { opacity: 1.00; }
+  49.714% { opacity: 1.00; }
+  50% { opacity: 0.25; }
+  50.286% { opacity: 0.26; }
+  50.571% { opacity: 0.28; }
+  50.857% { opacity: 0.31; }
+  51.143% { opacity: 0.36; }
+  51.429% { opacity: 0.42; }
+  51.714% { opacity: 0.50; }
+  52% { opacity: 0.58; }
+  52.286% { opacity: 0.67; }
+  52.571% { opacity: 0.75; }
+  52.857% { opacity: 0.83; }
+  53.143% { opacity: 0.89; }
+  53.429% { opacity: 0.94; }
+  53.714% { opacity: 0.97; }
+  54% { opacity: 0.99; }
+  54.286% { opacity: 1.00; }
+  54.571% { opacity: 0.99; }
+  54.857% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes dot2 {
+  0% { opacity: 1; }
+  48.571% { opacity: 1.00; }
+  48.857% { opacity: 1.00; }
+  49.143% { opacity: 1.00; }
+  49.429% { opacity: 1.00; }
+  49.714% { opacity: 1.00; }
+  50% { opacity: 1.00; }
+  50.286% { opacity: 1.00; }
+  50.571% { opacity: 1.00; }
+  50.857% { opacity: 1.00; }
+  51.143% { opacity: 1.00; }
+  51.429% { opacity: 0.25; }
+  51.714% { opacity: 0.26; }
+  52% { opacity: 0.28; }
+  52.286% { opacity: 0.31; }
+  52.571% { opacity: 0.36; }
+  52.857% { opacity: 0.42; }
+  53.143% { opacity: 0.50; }
+  53.429% { opacity: 0.58; }
+  53.714% { opacity: 0.67; }
+  54% { opacity: 0.75; }
+  54.286% { opacity: 0.83; }
+  54.571% { opacity: 0.89; }
+  54.857% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes key-cap {
+  0% { fill: #1c1c1c; }
+  4.381% { fill: #1c1c1c; }
+  4.952% { fill: #e8e8e8; }
+  48.571% { fill: #e8e8e8; }
+  49.333% { fill: #1c1c1c; }
+  100% { fill: #1c1c1c; }
+}
+@keyframes key-stroke {
+  0% { stroke: #3d3d3d; }
+  4.381% { stroke: #3d3d3d; }
+  4.952% { stroke: #ffffff; }
+  48.571% { stroke: #ffffff; }
+  49.333% { stroke: #3d3d3d; }
+  100% { stroke: #3d3d3d; }
+}
+@keyframes key-label {
+  0% { fill: #bdbdbd; }
+  4.381% { fill: #bdbdbd; }
+  4.952% { fill: #111111; }
+  48.571% { fill: #111111; }
+  49.333% { fill: #bdbdbd; }
+  100% { fill: #bdbdbd; }
+}
+@keyframes key-press {
+  0% { transform: translateY(0); }
+  4.381% { transform: translateY(0); }
+  4.952% { transform: translateY(1px); }
+  48.571% { transform: translateY(1px); }
+  49.333% { transform: translateY(0); }
+  100% { transform: translateY(0); }
+}
+@keyframes cap-idle {
+  0% { opacity: 1; }
+  4.762% { opacity: 1; }
+  5.905% { opacity: 0; }
+  92.381% { opacity: 0; }
+  93.81% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes cap-quote {
+  0% { opacity: 0; }
+  4.762% { opacity: 0; }
+  6.19% { opacity: 1; }
+  54.762% { opacity: 1; }
+  55.905% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes cap-done {
+  0% { opacity: 0; }
+  55.238% { opacity: 0; }
+  56.667% { opacity: 1; }
+  92.381% { opacity: 1; }
+  93.524% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes w0 {
+  0% { fill: #474747; }
+  7.143% { fill: #474747; }
+  8.286% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w1 {
+  0% { fill: #474747; }
+  9.714% { fill: #474747; }
+  10.857% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w2 {
+  0% { fill: #474747; }
+  10.952% { fill: #474747; }
+  12.095% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w3 {
+  0% { fill: #474747; }
+  14.571% { fill: #474747; }
+  15.714% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w4 {
+  0% { fill: #474747; }
+  17.429% { fill: #474747; }
+  18.571% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w5 {
+  0% { fill: #474747; }
+  19.429% { fill: #474747; }
+  20.571% { fill: #d6d6d6; }
+  49.048% { fill: #d6d6d6; }
+  51.429% { fill: #5e5e5e; }
+  100% { fill: #5e5e5e; }
+}
+@keyframes w6 {
+  0% { fill: #474747; }
+  29.048% { fill: #474747; }
+  30.19% { fill: #d6d6d6; }
+  49.048% { fill: #d6d6d6; }
+  51.429% { fill: #5e5e5e; }
+  100% { fill: #5e5e5e; }
+}
+@keyframes w7 {
+  0% { fill: #474747; }
+  31.048% { fill: #474747; }
+  32.19% { fill: #d6d6d6; }
+  49.048% { fill: #d6d6d6; }
+  51.429% { fill: #5e5e5e; }
+  100% { fill: #5e5e5e; }
+}
+@keyframes w8 {
+  0% { fill: #474747; }
+  35.048% { fill: #474747; }
+  36.19% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes w9 {
+  0% { fill: #474747; }
+  42.857% { fill: #474747; }
+  44% { fill: #d6d6d6; }
+  100% { fill: #d6d6d6; }
+}
+@keyframes strike {
+  0% { transform: scaleX(0); }
+  49.048% { transform: scaleX(0); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  51.714% { transform: scaleX(1); }
+  100% { transform: scaleX(1); }
+}
+@keyframes ins {
+  0% { transform: translateX(0); }
+  54.762% { transform: translateX(0); animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+  55.619% { transform: translateX(387.6px); }
+  93.143% { transform: translateX(387.6px); animation-timing-function: cubic-bezier(.42,0,.58,1); }
+  96% { transform: translateX(0); }
+  100% { transform: translateX(0); }
+}
+@keyframes pasted-op {
+  0% { opacity: 0; }
+  54.762% { opacity: 0; }
+  55.619% { opacity: 1; }
+  92.381% { opacity: 1; }
+  94.286% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes pasted-fill {
+  0% { fill: #ffffff; }
+  63.333% { fill: #ffffff; animation-timing-function: cubic-bezier(.42,0,.58,1); }
+  75.714% { fill: #c7c7c7; }
+  95.238% { fill: #c7c7c7; }
+  95.333% { fill: #ffffff; }
+  100% { fill: #ffffff; }
+}
+@keyframes hl {
+  0% { opacity: 0; }
+  54.762% { opacity: 0; }
+  55.619% { opacity: 1; }
+  61.429% { opacity: 1; animation-timing-function: cubic-bezier(.42,0,.58,1); }
+  72.857% { opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes col-a {
+  0% { opacity: 1; }
+  54.762% { opacity: 1; }
+  54.771% { opacity: 0; }
+  96% { opacity: 0; }
+  96.01% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes col-b {
+  0% { opacity: 0; }
+  54.762% { opacity: 0; }
+  54.771% { opacity: 1; }
+  96% { opacity: 1; }
+  96.01% { opacity: 0; }
+  100% { opacity: 0; }
+}
       @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { animation: none !important; }
-        .pill-group, .pill-bg-done, .done-layer, .pasted-text, .caret-after, .st-done { opacity: 1 !important; }
-        .pill-bg-listen, .bars-layer, .spoken-hint, .caret-before, .st-listen { opacity: 0 !important; }
-        .key-cap { fill: #1c1c1c !important; stroke: #3d3d3d !important; }
-        .key-label { fill: #bdbdbd !important; }
+        .a, .a *, .blink { animation: none; }
       }
     </style>
   </defs>
 
-  <!-- Main focused app window -->
+  <!-- Window -->
   <rect x=".5" y=".5" width="1079" height="519" rx="18" fill="#141414" stroke="#363636"/>
-  <!-- Title bar -->
-  <path d="M18 1H1062Q1079 1 1079 18V48H1V18Q1 1 18 1Z" fill="#0e0e0e"/>
-  <circle cx="28" cy="24" r="5.5" fill="#2c2c2c"/>
-  <circle cx="48" cy="24" r="5.5" fill="#2c2c2c"/>
-  <circle cx="68" cy="24" r="5.5" fill="#2c2c2c"/>
-  <rect x="98" y="10" width="184" height="38" rx="8" fill="#1b1b1b"/>
-  <text x="118" y="33" font-size="13.5" class="ink mono">prompt.md</text>
-  <text x="308" y="33" font-size="13.5" class="muted mono">README.md</text>
-  <text x="1048" y="33" font-size="12" class="muted" text-anchor="end">Focused window · never steals focus</text>
-  <path d="M1 48.5H1079" stroke="#282828"/>
-
-  <!-- Editor surface -->
-  <rect x="32" y="74" width="1016" height="330" rx="12" fill="#181818" stroke="#2f2f2f"/>
-  <path d="M33 116H1047" stroke="#272727"/>
-  <text x="54" y="100" font-size="13" fill="#a8a8a8" class="mono">Agent prompt</text>
-  <text x="1026" y="100" font-size="12" fill="#777" text-anchor="end">Cursor context read at release</text>
-
-  <!-- Line numbers -->
-  <g class="mono" font-size="17" fill="#525252" text-anchor="end">
-    <text x="70" y="168">1</text>
-    <text x="70" y="206">2</text>
-    <text x="70" y="244">3</text>
+  <path d="M18 1H1062Q1079 1 1079 18V50H1V18Q1 1 18 1Z" fill="#0e0e0e"/>
+  <path d="M1 86V50H6Q16 50 16 40V21Q16 11 26 11H222Q232 11 232 21V40Q232 50 242 50H1079V86Z" fill="#1c1c1c"/>
+  <path d="M33 19h7l4 4v11H33Z M40 19v4h4" transform="translate(0 1)" fill="none" stroke="#d9d9d9" stroke-width="1.4" stroke-linejoin="round"/>
+  <text x="56" y="35" font-size="14" class="ink">checklist.md</text>
+  <path d="m207 26 7 7m0-7-7 7" stroke="#929292" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="260" y="35" font-size="14" class="muted">README.md</text>
+  <g stroke="#929292" stroke-width="1.3" fill="none" stroke-linecap="round">
+    <path d="M968 30h12"/>
+    <rect x="1004" y="24" width="11" height="11" rx="1.5"/>
+    <path d="m1040 24 11 11m0-11-11 11"/>
   </g>
-
-  <!-- Editor text (exact textLength so carets align identically across OS fonts) -->
-  <text x="94" y="168" class="mono" font-size="19" fill="#b8b8b8" textLength="194" lengthAdjust="spacing">Can you check the</text>
-  <rect x="299" y="149" width="2.2" height="24" fill="#ffffff" class="caret-before"/>
-
-  <g class="pasted-text">
-    <text x="300" y="168" class="mono" font-size="19" fill="#ffffff" textLength="398" lengthAdjust="spacing">tauri config and run pnpm run test.</text>
-    <text x="94" y="208" font-size="14" fill="#868686">Fitted mid-sentence: lowercase start, no double space, npm self-corrected to pnpm.</text>
+  <g font-size="13" class="muted">
+    <text x="32" y="73">docs</text>
+    <path d="m70 64 4 4-4 4" stroke="#5c5c5c" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="84" y="73" fill="#b9b9b9">checklist.md</text>
+    <text x="1048" y="73" text-anchor="end">Markdown</text>
   </g>
-  <rect x="701" y="149" width="2.2" height="24" fill="#ffffff" class="caret-after"/>
+  <path d="M1 86.5H1079" stroke="#2c2c2c"/>
 
-  <!-- Spoken audio caption while holding Caps Lock -->
-  <g class="spoken-hint">
-    <rect x="190" y="346" width="700" height="36" rx="18" fill="#111111" stroke="#2a2a2a"/>
-    <text x="540" y="369" font-size="13.5" fill="#b9b9b9" text-anchor="middle">Spoken: "Tauri config and run npm run test, actually make that pnpm."</text>
+  <!-- Editor: the active line stays highlighted and the caret keeps blinking, so focus never leaves -->
+  <rect x="1" y="174" width="1078" height="32" fill="#1a1a1a"/>
+  <g class="mono" font-size="17" fill="#4f4f4f" text-anchor="end">
+    <text x="58" y="132">1</text>
+    <text x="58" y="164">2</text>
+    <text x="58" y="196" fill="#a8a8a8">3</text>
+    <text x="58" y="228">4</text>
+    <text x="58" y="260">5</text>
+    <text x="58" y="292">6</text>
+    <text x="58" y="324">7</text>
+    <text x="58" y="356">8</text>
   </g>
-
-  <!-- Floating Dictate overlay pill (bottom center of window) -->
-  <g class="pill-group" filter="url(#pill-shadow)">
-    <rect class="pill-bg-listen" x="454" y="446" width="172" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
-    <rect class="pill-bg-finish" x="498" y="446" width="84" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
-    <rect class="pill-bg-done" x="472" y="446" width="136" height="40" rx="20" fill="#000000" stroke="#303030" stroke-width="1.2"/>
-
-    <g class="bars-layer" fill="#ffffff">
-      <rect class="bar" x="486" y="459" width="2.5" height="14" rx="1.2" style="animation-delay:0.00s"/>
-      <rect class="bar" x="493" y="456" width="2.5" height="20" rx="1.2" style="animation-delay:0.12s"/>
-      <rect class="bar" x="500" y="454" width="2.5" height="24" rx="1.2" style="animation-delay:0.25s"/>
-      <rect class="bar" x="507" y="457" width="2.5" height="18" rx="1.2" style="animation-delay:0.08s"/>
-      <rect class="bar" x="514" y="453" width="2.5" height="26" rx="1.2" style="animation-delay:0.31s"/>
-      <rect class="bar" x="521" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.17s"/>
-      <rect class="bar" x="528" y="452" width="2.5" height="28" rx="1.2" style="animation-delay:0.42s"/>
-      <rect class="bar" x="535" y="454" width="2.5" height="24" rx="1.2" style="animation-delay:0.06s"/>
-      <rect class="bar" x="542" y="452" width="2.5" height="28" rx="1.2" style="animation-delay:0.22s"/>
-      <rect class="bar" x="549" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.36s"/>
-      <rect class="bar" x="556" y="453" width="2.5" height="26" rx="1.2" style="animation-delay:0.14s"/>
-      <rect class="bar" x="563" y="457" width="2.5" height="18" rx="1.2" style="animation-delay:0.29s"/>
-      <rect class="bar" x="570" y="455" width="2.5" height="22" rx="1.2" style="animation-delay:0.09s"/>
-      <rect class="bar" x="577" y="456" width="2.5" height="20" rx="1.2" style="animation-delay:0.39s"/>
-      <rect class="bar" x="584" y="458" width="2.5" height="16" rx="1.2" style="animation-delay:0.19s"/>
-      <rect class="bar" x="591" y="460" width="2.5" height="12" rx="1.2" style="animation-delay:0.04s"/>
+  <g class="mono" font-size="17">
+    <text x="88" y="132" textLength="193.8" lengthAdjust="spacingAndGlyphs" font-weight="600"><tspan fill="#6a6a6a">#</tspan> <tspan fill="#ececec">Release checklist</tspan></text>
+    <text x="88" y="196" fill="#c7c7c7" textLength="224.4" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Bump the version and</text>
+    <text x="88" y="228" fill="#c7c7c7" textLength="285.6" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Tag the release on GitHub.</text>
+    <text x="88" y="260" fill="#c7c7c7" textLength="214.2" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Post the changelog.</text>
+    <text x="88" y="324" textLength="163.2" lengthAdjust="spacingAndGlyphs" font-weight="600"><tspan fill="#6a6a6a">##</tspan> <tspan fill="#ececec">After release</tspan></text>
+    <text x="88" y="356" fill="#c7c7c7" textLength="326.4" lengthAdjust="spacingAndGlyphs"><tspan fill="#6a6a6a">-</tspan> Watch the error log for a day.</text>
+    <g class="a ins" transform="translate(387.6 0)">
+      <text x="322.6" y="196" fill="#c7c7c7" textLength="163.2" lengthAdjust="spacingAndGlyphs">before you push.</text>
+      <rect x="311.4" y="180" width="2" height="21" fill="#e9e9e9" class="blink"/>
     </g>
+    <rect class="a hl" x="319.6" y="179" width="383.4" height="23" rx="4" fill="#fff" fill-opacity=".08" opacity="0"/>
+    <text class="a pasted" x="322.6" y="196" fill="#ffffff" textLength="377.4" lengthAdjust="spacingAndGlyphs">check the Tauri build with pnpm check</text>
+  </g>
 
-    <g class="dots-layer" fill="#ffffff">
-      <circle class="dot1" cx="526" cy="466" r="3.2"/>
-      <circle class="dot2" cx="540" cy="466" r="3.2"/>
-      <circle class="dot3" cx="554" cy="466" r="3.2"/>
-    </g>
+  <!-- Status bar -->
+  <path d="M1 487H1079V502Q1079 519 1062 519H18Q1 519 1 502Z" fill="#0e0e0e"/>
+  <path d="M1 486.5H1079" stroke="#282828"/>
+  <g font-size="12" class="muted">
+    <text x="32" y="507" class="a col-a" opacity="0">Ln 3, Col 23</text>
+    <text x="32" y="507" class="a col-b">Ln 3, Col 61</text>
+    <text x="1048" y="507" text-anchor="end">UTF-8</text>
+  </g>
 
-    <g class="done-layer">
-      <path d="M502 466.5 l4 4 l8.5 -9" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="525" y="471" font-size="14.5" font-weight="500" fill="#ffffff">7 words</text>
+  <!-- Dictate overlay pill, drawn in CSS px at 1.25x: 32 px tall, 1 px #2b2b2b border, 16 px radius -->
+  <g transform="translate(540 474) scale(1.25)" filter="url(#pill-shadow)" class="pill">
+    <g class="a pill-op">
+      <g class="a pill-in">
+        <g class="a mid" transform="scale(29.25 1)">
+          <rect x="-1" y="-32" width="2" height="32" fill="#000"/>
+          <rect x="-1" y="-32" width="2" height="1" fill="#2b2b2b"/>
+          <rect x="-1" y="-1" width="2" height="1" fill="#2b2b2b"/>
+        </g>
+        <g class="a cap-l" transform="translate(-44.75 0)">
+          <path d="M16 -32A16 16 0 0 0 16 0Z" fill="#000"/>
+          <path d="M16 -31.5A15.5 15.5 0 0 0 16 -.5" fill="none" stroke="#2b2b2b"/>
+        </g>
+        <g class="a cap-r" transform="translate(44.75 0)">
+          <path d="M-16 -32A16 16 0 0 1 -16 0Z" fill="#000"/>
+          <path d="M-16 -31.5A15.5 15.5 0 0 1 -16 -.5" fill="none" stroke="#2b2b2b"/>
+        </g>
+        <g class="a show-bars" fill="#fff" opacity="0">
+        <rect class="b" x="-35" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.235s"/>
+        <rect class="b" x="-31" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.280s"/>
+        <rect class="b" x="-27" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.325s"/>
+        <rect class="b" x="-23" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.370s"/>
+        <rect class="b" x="-19" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.415s"/>
+        <rect class="b" x="-15" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.460s"/>
+        <rect class="b" x="-11" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.505s"/>
+        <rect class="b" x="-7" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.550s"/>
+        <rect class="b" x="-3" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.595s"/>
+        <rect class="b" x="1" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.640s"/>
+        <rect class="b" x="5" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.685s"/>
+        <rect class="b" x="9" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.730s"/>
+        <rect class="b" x="13" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.775s"/>
+        <rect class="b" x="17" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.820s"/>
+        <rect class="b" x="21" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.865s"/>
+        <rect class="b" x="25" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.910s"/>
+        <rect class="b" x="29" y="-24" width="2" height="16" rx="1" style="animation-delay:-1.955s"/>
+        <rect class="b" x="33" y="-24" width="2" height="16" rx="1" style="animation-delay:-2.000s"/>
+        </g>
+        <g class="a show-dots" fill="#fff" opacity="0">
+          <circle class="a d0" cx="-8" cy="-16" r="2"/>
+          <circle class="a d1" cx="0" cy="-16" r="2"/>
+          <circle class="a d2" cx="8" cy="-16" r="2"/>
+        </g>
+        <g class="a show-done">
+          <path d="M1.5 5.2l2.3 2.3L8.5 2.8" transform="translate(-30.75 -22.5) scale(1.2)" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="-9.75" y="-11.8" font-size="12" font-weight="500" fill="#e6e6e6" textLength="41.5" lengthAdjust="spacingAndGlyphs">7 words</text>
+        </g>
+      </g>
     </g>
   </g>
 
-  <!-- Footer status strip outside window -->
-  <rect class="key-cap" x="16" y="530" width="84" height="24" rx="6" fill="#e8e8e8" stroke="#ffffff"/>
-  <text class="key-label mono" x="58" y="546" font-size="11.5" font-weight="600" text-anchor="middle" fill="#111111">Caps Lock</text>
-  <g font-size="13.5" class="muted">
-    <text x="112" y="547" class="st-listen">Holding Caps Lock · streaming 16 kHz PCM to Gemini Transcribe Live 1</text>
-    <text x="112" y="547" class="st-finish">Released · reading cursor context and finalising transcript</text>
-    <text x="112" y="547" class="st-done">Pasted at cursor · clipboard restored · window focus unchanged</text>
+  <!-- Strip below the window -->
+  <g class="a key-press">
+    <rect class="a key-cap" x="16.5" y="533.5" width="83" height="23" rx="5.5" fill="#1c1c1c" stroke="#3d3d3d"/>
+    <text class="a key-label mono" x="58" y="549" font-size="11.5" font-weight="600" text-anchor="middle" fill="#bdbdbd">Caps Lock</text>
+  </g>
+  <g font-size="14">
+    <text class="a cap-idle muted" x="112" y="548" opacity="0">Hold Caps Lock in any app and talk</text>
+    <g class="a cap-quote" opacity="0">
+      <text class="a w0" x="112" y="548" textLength="42" lengthAdjust="spacingAndGlyphs">“Check</text>
+      <text class="a w1" x="158" y="548" textLength="20" lengthAdjust="spacingAndGlyphs">the</text>
+      <text class="a w2" x="182" y="548" textLength="30" lengthAdjust="spacingAndGlyphs">Tauri</text>
+      <text class="a w3" x="216" y="548" textLength="30" lengthAdjust="spacingAndGlyphs">build</text>
+      <text class="a w4" x="250" y="548" textLength="26" lengthAdjust="spacingAndGlyphs">with</text>
+      <text class="a w5" x="280" y="548" textLength="38" lengthAdjust="spacingAndGlyphs">npm…</text>
+      <text class="a w6" x="322" y="548" textLength="16" lengthAdjust="spacingAndGlyphs">no</text>
+      <text class="a w7" x="342" y="548" textLength="28" lengthAdjust="spacingAndGlyphs">wait,</text>
+      <text class="a w8" x="374" y="548" textLength="36" lengthAdjust="spacingAndGlyphs">pnpm</text>
+      <text class="a w9" x="414" y="548" textLength="39" lengthAdjust="spacingAndGlyphs">check”</text>
+      <rect class="a strike" x="278" y="543" width="94" height="1.2" fill="#8a8a8a"/>
+    </g>
+    <text class="a cap-done muted" x="112" y="548">Let go: pasted at the cursor, fitted to the sentence · the editor kept focus</text>
   </g>
 </svg>

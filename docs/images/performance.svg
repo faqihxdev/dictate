@@ -1,89 +1,66 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="474" viewBox="0 0 880 474" role="img" aria-labelledby="d-perf-title d-perf-desc">
-  <title id="d-perf-title">Streaming speech-to-text accuracy, latency, and cost</title>
-  <desc id="d-perf-desc">Artificial Analysis Streaming STT benchmarks from December 2026, lower Word Error Rate is better. Zoom Scribe V2.1 Pro Live: 2.44% WER, 660 ms post-EOS, $6.67 per 1,000 min. MAI-Transcribe-2-Streaming: 2.51% WER, 128 ms, $9.00. Gemini Transcribe Live 1 (Dictate): 2.58% WER (number 1 on AgentTalk at 1.68%), 330 ms, $6.40. ElevenLabs Scribe v3 Live: 2.86% WER, 81 ms, $3.67. AssemblyAI STT 3.7 RT Agent: 3.22% WER, 101 ms, $7.50. GPT Live Transcribe: 3.92% WER, 812 ms, $17.00. Gemini 3.5 Transcribe Live (previous): 4.00% WER, 395 ms, $9.00. Deepgram Nova-3 Realtime: 6.59% WER, 66 ms, $7.70.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="412" viewBox="0 0 880 412" role="img" aria-labelledby="d-perf-title d-perf-desc">
+  <title id="d-perf-title">Gemini Transcribe Live 1 vs Gemini 3.5 Transcribe Live</title>
+  <desc id="d-perf-desc">Comparison of Gemini 3.5 Transcribe Live and Gemini Transcribe Live 1, lower is better across all metrics. AA-WER Streaming: 4.00% to 2.58% (36% lower). AA-AgentTalk WER: 2.93% to 1.68% (43% lower). SVQ background speech WER across 12 locales: 14.39% to 11.88% (17% lower). Post-speech final latency: 395 ms to 330 ms (16% faster). Paid-tier cost per 1,000 minutes: $9.00 to $6.40 (29% lower).</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-    .label { fill: #d0d0d0; font-size: 13.5px; }
-    .label-hi { fill: #ffffff; font-size: 13.5px; font-weight: 600; }
-    .value { fill: #8c8c8c; font-size: 12px; font-variant-numeric: tabular-nums; }
-    .now { fill: #efefef; font-weight: 600; }
-    .meta { fill: #9a9a9a; font-size: 12.5px; text-anchor: end; font-variant-numeric: tabular-nums; }
-    .meta-hi { fill: #efefef; font-size: 12.5px; font-weight: 600; text-anchor: end; font-variant-numeric: tabular-nums; }
-    .peer { fill: #4a4a4a; }
-    .prev { fill: #6a6a6a; }
-    .curr { fill: #e8e8e8; }
+    .label { fill: #d9d9d9; font-size: 14px; }
+    .section { fill: #7f7f7f; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+    .value { fill: #868686; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .now { fill: #e9e9e9; font-weight: 500; }
+    .delta { fill: #e9e9e9; font-size: 14.5px; font-weight: 600; text-anchor: end; font-variant-numeric: tabular-nums; }
+    .before { fill: #4a4a4a; }
+    .after { fill: #e8e8e8; }
   </style>
 
-  <rect x=".5" y=".5" width="879" height="473" rx="14" fill="#141414" stroke="#363636"/>
-  <text x="24" y="38" fill="#e9e9e9" font-size="17" font-weight="600">Streaming Word Error Rate (AA-WER, lower is better)</text>
+  <rect x=".5" y=".5" width="879" height="411" rx="14" fill="#141414" stroke="#363636"/>
+  <text x="24" y="38" fill="#e9e9e9" font-size="17" font-weight="600">Gemini Transcribe Live 1 vs Gemini 3.5 Transcribe Live</text>
 
-  <rect x="24" y="54" width="12" height="12" rx="3" class="curr"/>
-  <text x="44" y="64" class="value now">Gemini Transcribe Live 1 (Dictate)</text>
-  <rect x="255" y="54" width="12" height="12" rx="3" class="prev"/>
-  <text x="275" y="64" class="value">Gemini 3.5 Live (previous)</text>
-  <rect x="442" y="54" width="12" height="12" rx="3" class="peer"/>
-  <text x="462" y="64" class="value">Other streaming APIs</text>
+  <rect x="24" y="54" width="12" height="12" rx="3" class="before"/>
+  <text x="44" y="64" class="value">Gemini 3.5 Transcribe Live</text>
+  <rect x="218" y="54" width="12" height="12" rx="3" class="after"/>
+  <text x="238" y="64" class="value now">Gemini Transcribe Live 1 (current)</text>
+  <text x="856" y="64" class="value" text-anchor="end">Change (lower is better)</text>
 
-  <text x="760" y="64" class="value" text-anchor="end">Post-EOS</text>
-  <text x="856" y="64" class="value" text-anchor="end">$/1k min</text>
+  <!-- Section 1: Accuracy (WER %, shared scale: 15% = 420px -> 28px per 1%) -->
+  <text x="24" y="96" class="section">Accuracy (Word Error Rate)</text>
 
-  <!-- Highlight band for Gemini Transcribe Live 1 -->
-  <rect x="14" y="176" width="852" height="42" rx="8" fill="#1e1e1e" stroke="#444"/>
+  <text x="24" y="128" class="label">Streaming WER (AA-WER)</text>
+  <rect x="268" y="111" width="112.0" height="12" rx="3" class="before"/>
+  <text x="388" y="121" class="value">4.00%</text>
+  <rect x="268" y="127" width="72.2" height="12" rx="3" class="after"/>
+  <text x="348" y="137" class="value now">2.58%</text>
+  <text x="856" y="130" class="delta">−36%</text>
 
-  <!-- Scale: max WER = 6.59% -> 340px width starting at x=258 -->
-  <!-- Row 1: Zoom Scribe V2.1 Pro Live (2.44% -> 125.9) -->
-  <text x="24" y="109" class="label">#1  Zoom Scribe V2.1 Pro Live</text>
-  <rect x="258" y="96" width="125.9" height="16" rx="4" class="peer"/>
-  <text x="392" y="108" class="value">2.44%</text>
-  <text x="760" y="109" class="meta">660 ms</text>
-  <text x="856" y="109" class="meta">$6.67</text>
+  <text x="24" y="178" class="label">Short utterances (AA-AgentTalk)</text>
+  <rect x="268" y="161" width="82.0" height="12" rx="3" class="before"/>
+  <text x="358" y="171" class="value">2.93%</text>
+  <rect x="268" y="177" width="47.0" height="12" rx="3" class="after"/>
+  <text x="323" y="187" class="value now">1.68% (#1 of 55)</text>
+  <text x="856" y="180" class="delta">−43%</text>
 
-  <!-- Row 2: MAI-Transcribe-2-Streaming (2.51% -> 129.5) -->
-  <text x="24" y="155" class="label">#2  MAI-Transcribe-2-Streaming</text>
-  <rect x="258" y="142" width="129.5" height="16" rx="4" class="peer"/>
-  <text x="396" y="154" class="value">2.51%</text>
-  <text x="760" y="155" class="meta">128 ms</text>
-  <text x="856" y="155" class="meta">$9.00</text>
+  <text x="24" y="228" class="label">Background speech (SVQ, 12 locales)</text>
+  <rect x="268" y="211" width="402.9" height="12" rx="3" class="before"/>
+  <text x="679" y="221" class="value">14.39%</text>
+  <rect x="268" y="227" width="332.6" height="12" rx="3" class="after"/>
+  <text x="609" y="237" class="value now">11.88%</text>
+  <text x="856" y="230" class="delta">−17%</text>
 
-  <!-- Row 3: Gemini Transcribe Live 1 (2.58% -> 133.1) -->
-  <text x="24" y="202" class="label-hi">#3  Gemini Transcribe Live 1</text>
-  <rect x="258" y="189" width="133.1" height="16" rx="4" class="curr"/>
-  <text x="400" y="201" class="value now">2.58%  (#1 AgentTalk: 1.68%)</text>
-  <text x="760" y="202" class="meta-hi">330 ms</text>
-  <text x="856" y="202" class="meta-hi">$6.40</text>
+  <line x1="24" y1="258" x2="856" y2="258" stroke="#282828"/>
 
-  <!-- Row 4: ElevenLabs Scribe v3 Live (2.86% -> 147.6) -->
-  <text x="24" y="249" class="label">#5  ElevenLabs Scribe v3 Live</text>
-  <rect x="258" y="236" width="147.6" height="16" rx="4" class="peer"/>
-  <text x="414" y="248" class="value">2.86%</text>
-  <text x="760" y="249" class="meta">81 ms</text>
-  <text x="856" y="249" class="meta">$3.67</text>
+  <!-- Section 2: Latency and Cost (each pair scaled to 3.5 baseline = 400px) -->
+  <text x="24" y="284" class="section">Latency and paid-tier cost (scaled to 3.5 baseline)</text>
 
-  <!-- Row 5: AssemblyAI STT 3.7 RT Agent (3.22% -> 166.1) -->
-  <text x="24" y="295" class="label">#12 AssemblyAI STT 3.7 RT Agent</text>
-  <rect x="258" y="282" width="166.1" height="16" rx="4" class="peer"/>
-  <text x="432" y="294" class="value">3.22%</text>
-  <text x="760" y="295" class="meta">101 ms</text>
-  <text x="856" y="295" class="meta">$7.50</text>
+  <text x="24" y="316" class="label">Post-speech final latency (AA)</text>
+  <rect x="268" y="299" width="400.0" height="12" rx="3" class="before"/>
+  <text x="676" y="309" class="value">395 ms</text>
+  <rect x="268" y="315" width="334.2" height="12" rx="3" class="after"/>
+  <text x="610" y="325" class="value now">330 ms</text>
+  <text x="856" y="318" class="delta">−16%</text>
 
-  <!-- Row 6: GPT Live Transcribe (3.92% -> 202.2) -->
-  <text x="24" y="341" class="label">#22 GPT Live Transcribe</text>
-  <rect x="258" y="328" width="202.2" height="16" rx="4" class="peer"/>
-  <text x="468" y="340" class="value">3.92%</text>
-  <text x="760" y="341" class="meta">812 ms</text>
-  <text x="856" y="341" class="meta">$17.00</text>
-
-  <!-- Row 7: Gemini 3.5 Transcribe Live (4.00% -> 206.4) -->
-  <text x="24" y="387" class="label">#24 Gemini 3.5 Transcribe Live</text>
-  <rect x="258" y="374" width="206.4" height="16" rx="4" class="prev"/>
-  <text x="473" y="386" class="value">4.00%</text>
-  <text x="760" y="387" class="meta">395 ms</text>
-  <text x="856" y="387" class="meta">$9.00</text>
-
-  <!-- Row 8: Deepgram Nova-3 Realtime (6.59% -> 340.0) -->
-  <text x="24" y="433" class="label">#45 Deepgram Nova-3 Realtime</text>
-  <rect x="258" y="420" width="340.0" height="16" rx="4" class="peer"/>
-  <text x="606" y="432" class="value">6.59%</text>
-  <text x="760" y="433" class="meta">66 ms</text>
-  <text x="856" y="433" class="meta">$7.70</text>
+  <text x="24" y="366" class="label">Effective cost per 1,000 min</text>
+  <rect x="268" y="349" width="400.0" height="12" rx="3" class="before"/>
+  <text x="676" y="359" class="value">$9.00</text>
+  <rect x="268" y="365" width="284.4" height="12" rx="3" class="after"/>
+  <text x="560" y="375" class="value now">$6.40 (~$0.0064/min)</text>
+  <text x="856" y="368" class="delta">−29%</text>
 </svg>
