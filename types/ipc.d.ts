@@ -25,13 +25,21 @@ area: ProblemArea, text: string,
  */
 fix: ProblemFix | null, };
 
+type RetryResult = { words: number, message: string, };
+
+type FailedRecording = { id: string, ts_ms: number, duration_ms: number, };
+
 type SyncStatus = { active: boolean, label: string, };
 
 type SettingsView = { settings: Settings, has_key: boolean, dictionary_terms: number, sync: SyncStatus, mac: boolean, 
 /**
  * Why Settings was opened, if a dictation failed in a way only Settings can fix.
  */
-problem: Problem | null, };
+problem: Problem | null, 
+/**
+ * Failed dictations saved on disk, newest first.
+ */
+failed_recordings: Array<FailedRecording>, };
 
 type KeySaved = { message: string, 
 /**
@@ -67,6 +75,9 @@ interface TauriCommands {
   open_system_settings: { args: { page: ProblemFix }; result: null };
   list_microphones: { args: undefined; result: Microphones };
   open_dictionary: { args: undefined; result: null };
+  retry_failed_recording: { args: { id: string }; result: RetryResult };
+  discard_failed_recording: { args: { id: string }; result: null };
+  open_failed_recordings_dir: { args: undefined; result: null };
   overlay_pill: { args: { x: number; y: number; width: number; height: number }; result: null };
   overlay_scale: { args: { ratio: number }; result: null };
   overlay_config: { args: undefined; result: OverlayConfig };

@@ -29,3 +29,7 @@ Windows and macOS tray app for push-to-talk dictation: hold Caps Lock, speak, re
 2026-12-11
 
 - Run `pnpm check` before committing; `.githooks/pre-commit` runs it too (`git config core.hooksPath .githooks` after cloning).
+
+2026-12-12
+
+- Gemini Live rejects faster-than-real-time audio replay (`Input stream rate exceeded`), so automatic retries and failed-recording recovery use `models/gemini-transcribe-1:generateContent` (inline WAV up to 1.5 MB, Files API raw upload above that). Failed recordings are saved as WAVs in `<data_dir>/failed/`.

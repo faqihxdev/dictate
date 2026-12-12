@@ -19,7 +19,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **Failures are audible.** A falling double tick plays with every error message when Sounds is on.
 - **The level meter keeps moving under reduced motion.** It is the only sign the microphone hears you, so it isn't decoration.
 - **The start tick plays at once**, before the microphone has opened. Starting feels instant; if the microphone then fails, the error tick and message follow.
-- **A dropped connection is retried once, automatically**, with the recorded audio. There is no "retry last dictation" command to learn. A transcript that pasted nowhere, as when no text field had focus, is one tray click away: "Copy last dictation" copies the newest one from the history log.
+- **A dropped connection or timeout is retried once, automatically**, using the non-realtime batch model (`gemini-transcribe-1`) so long recordings never hit the live stream's pacing limit. A transcript that pasted nowhere, as when no text field had focus, is one tray click away: "Copy last dictation" copies the newest one from the history log.
 - **The Windows tray uses the app icon**, which is already black and white.
 - **Errors look different without colour.** Error flashes carry a white "!" disc, successes a check, neutral notices nothing.
 - **A newer recording owns the pill.** If an older dictation finishes while you are recording again, its text is still pasted or copied and logged, but its message isn't shown over the active recording.
@@ -31,7 +31,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **Overlapping dictations paste in the order they finish.** Holding a slow result back to keep order would delay every paste behind it.
 - **The pill is compact in every state.** Hands-free is as wide as its content; the countdown reads "−0:14" so it is as wide as the timer and the stop button stays put.
 - **Text is optically centred.** Pill text is trimmed to cap height (`text-box`) so the letters, not the font's line box, sit in the middle.
-- **A failed long dictation is not kept.** After the one automatic retry fails, the audio is dropped; holding recordings for a later retry is a feature, not a fix.
+- **Failed recordings are kept until recovered or discarded.** When a dictation still fails after the automatic retry (or the key is rejected), the audio is saved as a WAV in `<data_dir>/failed/` (up to 10 kept) and any partial live transcript is copied to the clipboard. Saved recordings can be retried from the tray ("Retry failed dictation") or Settings, which only shows a "Failed recordings" section when at least one is waiting.
 - **Discarding a long hands-free recording takes two presses.** After 10 s, the first Esc or × shows "Esc again to discard" for 2.5 s; the second press discards.
 - **Settings has a compact layout.** If its content is taller than the screen allows (large Windows text), it drops the subtitle and row descriptions and tightens spacing; past that, it scrolls.
 - **Rare overlaps are left alone.** Two automatic pastes within half a second may not restore the original clipboard, a read-only field can swallow a paste that reported success, and a tray error during a recording isn't shown afterwards.

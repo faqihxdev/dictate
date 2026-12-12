@@ -26,7 +26,7 @@ use crate::{
     dictionary, fit,
     hotkey::{self, Key},
     overlay::{self, View},
-    paste, settings,
+    paste, recordings, settings,
     settings::Settings,
     sounds, stt,
 };
@@ -45,8 +45,8 @@ const WARM_TTL: Duration = Duration::from_secs(45);
 pub(crate) const SILENT: f32 = 0.001;
 /// Finishing usually takes under a second; past this the pill says it's still working.
 const STILL_WORKING_AFTER: Duration = Duration::from_secs(2);
-/// Upper bound on the automatic retry, connection included.
-const RETRY_BUDGET: Duration = Duration::from_secs(15);
+/// A recording this long with audible mic input shouldn't be dropped if live returns empty.
+const LONG_EMPTY_RETRY: Duration = Duration::from_secs(10);
 /// A recording shorter than this without speech is usually a change of mind. A
 /// longer silent one points at the microphone, so Settings opens.
 const SHORT_HOLD: Duration = Duration::from_secs(2);
@@ -98,6 +98,8 @@ pub struct Shared {
     finishing: AtomicU64,
     /// Every recording the user dropped while it waited on Gemini.
     abandoned: Mutex<std::collections::HashSet<u64>>,
+    /// Saved failed recordings currently being retried, so double-clicks don't duplicate work.
+    retrying_failed: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -127,6 +129,14 @@ pub struct Problem {
     pub fix: Option<ProblemFix>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RetryResult {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub words: usize,
+    pub message: String,
+}
+
 impl Shared {
     pub fn new(settings: Settings, dict: dictionary::Store, key: Option<String>) -> Self {
         Shared {
@@ -139,6 +149,7 @@ impl Shared {
             problem: Mutex::new(None),
             finishing: AtomicU64::new(0),
             abandoned: Mutex::new(Default::default()),
+            retrying_failed: Mutex::new(Default::default()),
         }
     }
 
@@ -187,15 +198,16 @@ enum Phase {
 
 struct Recording {
     ctrl: UnboundedSender<stt::Ctrl>,
-    session: JoinHandle<anyhow::Result<Option<String>>>,
+    session: JoinHandle<std::result::Result<Option<String>, stt::SessionError>>,
     levels: JoinHandle<()>,
     started: Instant,
     warm_age: Option<Duration>,
     /// Loudest level seen, as f32 bits.
     peak: Arc<AtomicU32>,
     id: u64,
-    /// Everything recorded, so a dropped connection can be retried.
+    /// Everything recorded, so a dropped connection can be retried or saved.
     tape: Arc<Mutex<Vec<i16>>>,
+    tape_writer: JoinHandle<()>,
     cfg: stt::Config,
     /// The microphone disconnected before the user stopped.
     mic_lost: bool,
@@ -455,14 +467,14 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
     let id = ctx.shared.recording.fetch_add(1, Ordering::SeqCst) + 1;
     ctx.show(overlay::State::Listening, None);
 
-    // The microphone feeds a tape as well as the session, for a retry.
+    // The microphone feeds a tape as well as the session, for retry and recovery.
     let (mic_tx, mut mic_rx) = unbounded_channel::<Vec<i16>>();
     let (audio_tx, audio_rx) = unbounded_channel();
     let tape = Arc::new(Mutex::new(Vec::new()));
-    let tape_writer = tape.clone();
-    tauri::async_runtime::spawn(async move {
+    let tape_sink = tape.clone();
+    let tape_writer = tauri::async_runtime::spawn(async move {
         while let Some(chunk) = mic_rx.recv().await {
-            tape_writer.lock().unwrap().extend_from_slice(&chunk);
+            tape_sink.lock().unwrap().extend_from_slice(&chunk);
             let _ = audio_tx.send(chunk);
         }
     });
@@ -505,6 +517,7 @@ fn begin(ctx: &Ctx) -> Option<Recording> {
         peak,
         id,
         tape,
+        tape_writer,
         cfg: retry_cfg,
         mic_lost: false,
         capped: false,
@@ -567,25 +580,76 @@ fn finish(ctx: &Ctx, rec: Recording) {
             audio.stop();
         }
         let _ = rec.ctrl.send(stt::Ctrl::Finish);
-        let mut result = rec.session.await;
+        let live_result = rec.session.await;
         let dropped = |shared: &Shared| shared.abandoned.lock().unwrap().contains(&rec.id);
-        if let Ok(Err(e)) = &result {
-            log_error(e, spoken, rec.warm_age);
-            if retryable(e) && !dropped(&shared) {
-                if current(&shared) {
-                    let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
-                    ctx.show(overlay::State::Finishing, Some("Reconnecting…".into()));
-                }
-                let samples = rec.tape.lock().unwrap().clone();
-                result = Ok(match tokio::time::timeout(RETRY_BUDGET, retry(rec.cfg.clone(), samples)).await {
-                    Ok(r) => r,
-                    Err(_) => Err(anyhow::anyhow!("Gemini took too long on the retry")),
-                });
-                if let Ok(Err(e)) = &result {
-                    log_error(e, spoken, None);
+        let mut partial: Option<String> = None;
+        let mut recorded: Option<Vec<i16>> = None;
+        let mut tape_writer = Some(rec.tape_writer);
+
+        let result: Result<anyhow::Result<Option<String>>, _> = match live_result {
+            Ok(Ok(Some(text))) if text.is_empty() && spoken >= LONG_EMPTY_RETRY && !dropped(&shared) => {
+                let err = anyhow::anyhow!("Gemini returned an empty transcript for a long recording");
+                log_error(&err, spoken, rec.warm_age);
+                let samples = drain_tape(&rec.tape, &mut tape_writer).await;
+                if samples.is_empty() {
+                    Ok(Ok(Some(String::new())))
+                } else {
+                    if current(&shared) {
+                        let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
+                        ctx.show(overlay::State::Finishing, Some("Retrying…".into()));
+                    }
+                    let retry_res = retry(rec.cfg.clone(), &samples).await;
+                    recorded = Some(samples);
+                    match retry_res {
+                        Ok(text) => Ok(Ok(Some(text))),
+                        Err(e) => {
+                            log_error(&e, spoken, None);
+                            Ok(Err(e))
+                        }
+                    }
                 }
             }
-        }
+            Ok(Ok(opt)) => Ok(Ok(opt)),
+            Ok(Err(se)) => {
+                partial = se.partial;
+                log_error(&se.error, spoken, rec.warm_age);
+                if dropped(&shared) {
+                    Ok(Err(se.error))
+                } else {
+                    let samples = drain_tape(&rec.tape, &mut tape_writer).await;
+                    if retryable(&se.error) && !samples.is_empty() {
+                        if current(&shared) {
+                            let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio: audio.clone() };
+                            ctx.show(overlay::State::Finishing, Some("Retrying…".into()));
+                        }
+                        let retry_res = retry(rec.cfg.clone(), &samples).await;
+                        recorded = Some(samples);
+                        match retry_res {
+                            Ok(text) => Ok(Ok(Some(text))),
+                            Err(e) => {
+                                log_error(&e, spoken, None);
+                                Ok(Err(e))
+                            }
+                        }
+                    } else {
+                        if !samples.is_empty() {
+                            recorded = Some(samples);
+                        }
+                        Ok(Err(se.error))
+                    }
+                }
+            }
+            Err(join_err) => {
+                if !dropped(&shared) {
+                    let samples = drain_tape(&rec.tape, &mut tape_writer).await;
+                    if !samples.is_empty() {
+                        recorded = Some(samples);
+                    }
+                }
+                Err(join_err)
+            }
+        };
+
         let transcribed_ms = released.elapsed().as_millis();
         prewarm(shared.clone());
         if shared.abandoned.lock().unwrap().remove(&rec.id) {
@@ -596,12 +660,33 @@ fn finish(ctx: &Ctx, rec: Recording) {
             hotkey::ESC_ARMED.store(false, Ordering::Relaxed);
         }
 
+        // Persist failed audio before checking `visible`, so starting another
+        // dictation never silently discards a failed recording's audio.
+        let failed = matches!(result, Ok(Err(_)) | Err(_));
+        let saved_audio = if failed {
+            if let Some(samples) = recorded.take() {
+                let saved = tokio::task::spawn_blocking(move || recordings::save(&samples))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .is_some();
+                if saved {
+                    crate::refresh_tray_failed(&app);
+                }
+                saved
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
         let ctx = Ctx { app, shared, audio };
         let visible = current(&ctx.shared);
         let text = match result {
             Ok(Ok(Some(text))) if !text.is_empty() => text,
             Ok(Ok(None)) => return,
-            _ if !visible => return,
+            Ok(Ok(Some(_))) if !visible => return,
             Ok(Ok(Some(_))) if spoken < SHORT_HOLD => {
                 if settings.sounds {
                     sounds::cancel();
@@ -615,14 +700,45 @@ fn finish(ctx: &Ctx, rec: Recording) {
                     return;
                 }
                 crate::set_tray_tooltip(&ctx.app, crate::Tooltip::Rejected);
+                if !visible {
+                    ctx.shared.set_problem(
+                        ProblemArea::Key,
+                        "Gemini rejected this key during your last dictation. Paste a new one.",
+                    );
+                    return;
+                }
+                let flash = if saved_audio {
+                    "Key rejected. Saved in Settings"
+                } else {
+                    "Gemini rejected your key. See Settings"
+                };
                 return ctx.fail_in_settings(
                     ProblemArea::Key,
-                    "Gemini rejected your key. See Settings",
+                    flash,
                     "Gemini rejected this key during your last dictation. Paste a new one.",
                 );
             }
-            Ok(Err(e)) => return ctx.fail(friendly(&e), 3000),
-            Err(_) => return ctx.fail("Something went wrong. Try again", 2500),
+            Ok(Err(e)) => {
+                let partial_copied = copy_partial(&ctx.shared, partial).await;
+                if !visible {
+                    return;
+                }
+                return ctx.fail(failure_flash(&e, saved_audio, partial_copied), 3500);
+            }
+            Err(_) => {
+                let partial_copied = copy_partial(&ctx.shared, partial).await;
+                if !visible {
+                    return;
+                }
+                let msg = if partial_copied && saved_audio {
+                    "Partial copied. Retry in tray".to_string()
+                } else if saved_audio {
+                    "Failed. Audio saved to retry".to_string()
+                } else {
+                    "Something went wrong. Try again".to_string()
+                };
+                return ctx.fail(msg, 3000);
+            }
         };
         // A transcript from the newest dictation means the key and mic work again;
         // an older one says nothing about a problem a newer one found.
@@ -687,21 +803,200 @@ fn finish(ctx: &Ctx, rec: Recording) {
     });
 }
 
-/// Errors where a fresh connection is likely to work.
+/// Waits briefly for the last microphone tail chunk to reach `tape`, then takes it.
+async fn drain_tape(tape: &Arc<Mutex<Vec<i16>>>, writer: &mut Option<JoinHandle<()>>) -> Vec<i16> {
+    if let Some(handle) = writer.take() {
+        let _ = tokio::time::timeout(Duration::from_millis(150), handle).await;
+    }
+    std::mem::take(&mut *tape.lock().unwrap())
+}
+
+async fn copy_partial(shared: &Arc<Shared>, partial: Option<String>) -> bool {
+    let Some(raw) = partial.filter(|s| !s.trim().is_empty()) else { return false };
+    let dict = shared.dict.current();
+    let text = dict.apply(&raw);
+    tokio::task::spawn_blocking(move || paste::copy(&text).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+fn failure_flash(e: &anyhow::Error, saved_audio: bool, partial_copied: bool) -> String {
+    if partial_copied && saved_audio {
+        return "Partial copied. Retry in tray".into();
+    }
+    if partial_copied {
+        return format!("Partial copied. {} to paste", paste::MANUAL_PASTE);
+    }
+    if !saved_audio {
+        return friendly(e);
+    }
+    let text = e.to_string();
+    if text.contains("too long") {
+        "Timed out. Audio saved to retry".into()
+    } else if text.contains("rate limit") {
+        "Rate limited. Audio saved".into()
+    } else if text.contains("dns") || text.contains("connect") || text.contains("os error") || text.contains("closed") {
+        "Can't reach Gemini. Audio saved".into()
+    } else {
+        "Failed. Audio saved to retry".into()
+    }
+}
+
+/// Errors where a fresh transcription attempt is likely to work.
 fn retryable(e: &anyhow::Error) -> bool {
     let text = e.to_string();
     !text.contains("API key") && !text.contains("Gemini error")
 }
 
-/// Sends the whole recording again over a new connection.
-async fn retry(cfg: stt::Config, samples: Vec<i16>) -> anyhow::Result<Option<String>> {
-    let smart = cfg.smart;
-    let (audio_tx, audio_rx) = unbounded_channel();
-    let (ctrl_tx, ctrl_rx) = unbounded_channel();
-    let _ = audio_tx.send(samples);
-    drop(audio_tx);
-    let _ = ctrl_tx.send(stt::Ctrl::Finish);
-    stt::run_session(stt::connect(cfg), audio_rx, ctrl_rx, smart).await
+/// Retries a complete recording via Gemini Transcribe 1 batch HTTP API, avoiding
+/// the Live WebSocket's real-time stream pacing limit.
+async fn retry(cfg: stt::Config, samples: &[i16]) -> anyhow::Result<String> {
+    let wav = recordings::encode_wav(samples);
+    stt::transcribe_wav(cfg, wav).await
+}
+
+/// Manually retries a saved failed recording (from the tray menu or Settings),
+/// copying the recovered transcript to the clipboard and deleting the WAV on success.
+pub async fn retry_failed(
+    app: AppHandle,
+    shared: Arc<Shared>,
+    audio: Arc<Audio>,
+    id: String,
+    show_overlay: bool,
+) -> Result<RetryResult, String> {
+    let ctx = Ctx { app: app.clone(), shared: shared.clone(), audio };
+    let Some(cfg) = shared.config() else {
+        if show_overlay {
+            ctx.fail("Add your Gemini key in Settings", 2500);
+        }
+        crate::show_settings(&app);
+        return Err("Add your Gemini key in Settings".into());
+    };
+    if shared.problem().is_some_and(|p| p.area == ProblemArea::Key) {
+        if show_overlay {
+            ctx.fail("Replace your Gemini key in Settings", 3000);
+        }
+        crate::show_settings(&app);
+        return Err("Replace your Gemini key in Settings".into());
+    }
+    {
+        let mut active = shared.retrying_failed.lock().unwrap();
+        if !active.insert(id.clone()) {
+            return Err("Already retrying this recording".into());
+        }
+    }
+    struct RetryGuard {
+        shared: Arc<Shared>,
+        id: String,
+    }
+    impl Drop for RetryGuard {
+        fn drop(&mut self) {
+            self.shared.retrying_failed.lock().unwrap().remove(&self.id);
+        }
+    }
+    let _guard = RetryGuard { shared: shared.clone(), id: id.clone() };
+
+    let load_id = id.clone();
+    let wav = match tokio::task::spawn_blocking(move || recordings::load_wav(&load_id)).await {
+        Ok(Ok(wav)) => wav,
+        _ => {
+            crate::refresh_tray_failed(&app);
+            if show_overlay {
+                ctx.fail("Recording no longer exists", 2500);
+            }
+            return Err("Recording no longer exists".into());
+        }
+    };
+
+    let spoken = Duration::from_millis(recordings::duration_ms_of_wav(&wav) as u64);
+    let start_rec = shared.recording.load(Ordering::SeqCst);
+    let pill_free = || {
+        show_overlay
+            && shared.recording.load(Ordering::SeqCst) == start_rec
+            && shared.finishing.load(Ordering::SeqCst) == 0
+    };
+    if pill_free() {
+        let generation = ctx.show(overlay::State::Finishing, Some("Retrying…".into()));
+        let slow = Ctx { app: app.clone(), shared: shared.clone(), audio: ctx.audio.clone() };
+        tauri::async_runtime::spawn(async move {
+            sleep(STILL_WORKING_AFTER).await;
+            if slow.shared.overlay_gen.load(Ordering::SeqCst) == generation {
+                slow.show(overlay::State::Finishing, Some("Still working…".into()));
+            }
+        });
+    }
+
+    let started = Instant::now();
+    let key_used = cfg.key.clone();
+    let raw = match stt::transcribe_wav(cfg, wav).await {
+        Ok(text) => text,
+        Err(e) => {
+            log_error(&e, spoken, None);
+            if e.to_string().contains("API key") {
+                if shared.key.read().unwrap().as_deref() == Some(key_used.as_str()) {
+                    crate::set_tray_tooltip(&app, crate::Tooltip::Rejected);
+                    shared.set_problem(
+                        ProblemArea::Key,
+                        "Gemini rejected this key during your last dictation. Paste a new one.",
+                    );
+                    if pill_free() {
+                        ctx.fail("Gemini rejected your key. See Settings", 3500);
+                    }
+                    crate::show_settings(&app);
+                }
+                return Err("Gemini rejected your API key".into());
+            }
+            let msg = friendly(&e);
+            if pill_free() {
+                ctx.fail(&msg, 3000);
+            }
+            return Err(msg);
+        }
+    };
+
+    if raw.trim().is_empty() {
+        let msg = "No speech found in recording".to_string();
+        if pill_free() {
+            ctx.fail(&msg, 2500);
+        }
+        return Err(msg);
+    }
+
+    shared.clear_problem(ProblemArea::Key);
+    let dict = shared.dict.current();
+    let text = dict.apply(&raw);
+    let text_for_copy = text.clone();
+    let copied = tokio::task::spawn_blocking(move || paste::copy(&text_for_copy).is_ok())
+        .await
+        .unwrap_or(false);
+    let elapsed_ms = started.elapsed().as_millis();
+    log_history("retry", spoken, elapsed_ms, elapsed_ms, &text);
+
+    let del_id = id.clone();
+    let _ = tokio::task::spawn_blocking(move || recordings::delete(&del_id)).await;
+    crate::refresh_tray_failed(&app);
+
+    let words = text.split_whitespace().count();
+    let count = if words == 1 { "1 word".to_string() } else { format!("{words} words") };
+    let message = if copied {
+        format!("Copied {count}. Press {} to paste", paste::MANUAL_PASTE)
+    } else {
+        format!("Saved {count}. Copy last from tray")
+    };
+    if pill_free() {
+        let flash = if copied {
+            let full = format!("Copied {count}. {} to paste", paste::MANUAL_PASTE);
+            if full.chars().count() <= 36 {
+                full
+            } else {
+                format!("Copied. Press {} to paste", paste::MANUAL_PASTE)
+            }
+        } else {
+            "Saved. Copy last from tray".to_string()
+        };
+        ctx.ok(flash, 3500);
+    }
+    Ok(RetryResult { words, message })
 }
 
 fn prewarm(shared: Arc<Shared>) {
@@ -719,6 +1014,8 @@ fn friendly(e: &anyhow::Error) -> String {
         "Gemini rejected your API key".into()
     } else if text.contains("too long") {
         "Gemini took too long. Try again".into()
+    } else if text.contains("rate limit") {
+        "Gemini rate limited. Try again".into()
     } else if text.contains("closed the connection") {
         "Connection dropped. Try again".into()
     } else if text.contains("dns") || text.contains("connect") || text.contains("os error") {
@@ -892,5 +1189,23 @@ mod tests {
         assert!(denied.contains("blocking"));
         let (_, missing) = friendly_audio("No microphone found");
         assert!(missing.contains("Plug one in"));
+    }
+
+    #[test]
+    fn failure_flash_fits_pill() {
+        for err in [
+            "Gemini took too long to answer",
+            "Gemini rate limited the request",
+            "Gemini closed the connection",
+            "dns lookup failed",
+            "something unexpected",
+        ] {
+            for saved in [false, true] {
+                for partial in [false, true] {
+                    let msg = failure_flash(&anyhow::anyhow!("{err}"), saved, partial);
+                    assert!(msg.chars().count() <= 36, "too long ({}): {msg}", msg.chars().count());
+                }
+            }
+        }
     }
 }

@@ -83,6 +83,13 @@
   .row:first-of-type { padding-top: 0; }
   .row:last-of-type { padding-bottom: 0; }
   .row.static { cursor: default; }
+  .failed-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 132px; overflow-y: auto; }
+  .failed-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .failed-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .failed-meta small { display: inline; margin-left: 6px; }
+  .failed-actions { display: flex; gap: 6px; flex: none; }
+  .failed-actions .discard { padding: 4px 8px; min-width: 30px; color: var(--muted); }
+  .failed-actions .discard:hover:not(:disabled) { color: #fff; }
   .switch { position: relative; width: 32px; height: 20px; flex: none; }
   .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .switch i { position: absolute; inset: 0; border-radius: 10px; background: #2a2a2a; border: 1px solid var(--field-line); transition: background 120ms; pointer-events: none; }
@@ -124,6 +131,13 @@
     </div>
     <p id="keyStatus" class="status" role="status"></p>
     <button id="getKey" class="link" hidden>Get a free key from Google AI Studio</button>
+  </section>
+
+  <section id="failedSection" aria-labelledby="failedTitle" hidden>
+    <h2 id="failedTitle">Failed recordings</h2>
+    <ul id="failedList" class="failed-list"></ul>
+    <p id="failedStatus" class="status" role="status" hidden></p>
+    <button id="openFailedDir" class="link" hidden>Open recordings folder</button>
   </section>
 
   <section aria-labelledby="optionsTitle">

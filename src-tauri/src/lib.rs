@@ -5,6 +5,7 @@ mod fit;
 mod hotkey;
 mod overlay;
 mod paste;
+mod recordings;
 mod settings;
 mod sounds;
 mod stt;
@@ -27,6 +28,7 @@ struct AppState {
     shared: Arc<controller::Shared>,
     events: UnboundedSender<controller::Event>,
     audio: Arc<audio::Audio>,
+    retry_item: MenuItem<tauri::Wry>,
 }
 
 /// Created on demand and destroyed on close, so only the overlay's webview stays resident.
@@ -191,6 +193,17 @@ pub fn set_tray_tooltip(app: &AppHandle, state: Tooltip) {
     }
 }
 
+pub fn refresh_tray_failed(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let count = recordings::list().len();
+    let label = match count {
+        0 | 1 => "Retry failed dictation".to_string(),
+        n => format!("Retry failed dictation ({n})"),
+    };
+    let _ = state.retry_item.set_text(label);
+    let _ = state.retry_item.set_enabled(count > 0);
+}
+
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 struct KeySaved {
@@ -233,6 +246,8 @@ struct SettingsView {
     mac: bool,
     /// Why Settings was opened, if a dictation failed in a way only Settings can fix.
     problem: Option<controller::Problem>,
+    /// Failed dictations saved on disk, newest first.
+    failed_recordings: Vec<recordings::FailedRecording>,
 }
 
 #[tauri::command]
@@ -249,6 +264,7 @@ fn get_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
         sync: sync::status(),
         mac: cfg!(target_os = "macos"),
         problem: state.shared.problem(),
+        failed_recordings: recordings::list(),
     }
 }
 
@@ -327,6 +343,35 @@ async fn list_microphones() -> Result<audio::Microphones, String> {
 #[tauri::command]
 fn open_dictionary(state: State<AppState>) -> Result<(), String> {
     open_dictionary_file(&state)
+}
+
+#[tauri::command]
+async fn retry_failed_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<controller::RetryResult, String> {
+    controller::retry_failed(app, state.shared.clone(), state.audio.clone(), id, false).await
+}
+
+#[tauri::command]
+async fn discard_failed_recording(app: AppHandle, id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || recordings::delete(&id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "Couldn't discard recording".to_string())?;
+    refresh_tray_failed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_failed_recordings_dir() -> Result<(), String> {
+    let dir = recordings::dir();
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("/usr/bin/open");
+    command.arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -456,6 +501,9 @@ pub fn run() {
             open_system_settings,
             list_microphones,
             open_dictionary,
+            retry_failed_recording,
+            discard_failed_recording,
+            open_failed_recordings_dir,
             overlay_pill,
             overlay_scale,
             overlay_config,
@@ -491,7 +539,32 @@ pub fn run() {
             overlay::init(&handle);
             tauri::async_runtime::spawn(controller::run(handle.clone(), shared.clone(), audio.clone(), rx));
             sync::start(shared.clone());
-            app.manage(AppState { shared, events, audio });
+            let copy_last_item = MenuItem::with_id(app, "copy_last", "Copy last dictation", true, None::<&str>)?;
+            let failed_count = recordings::list().len();
+            let retry_label = match failed_count {
+                0 | 1 => "Retry failed dictation".to_string(),
+                n => format!("Retry failed dictation ({n})"),
+            };
+            let retry_failed_item =
+                MenuItem::with_id(app, "retry_failed", retry_label, failed_count > 0, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+            let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Dictate", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let separator_top = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &copy_last_item,
+                    &retry_failed_item,
+                    &separator_top,
+                    &settings_item,
+                    &dictionary_item,
+                    &separator,
+                    &quit_item,
+                ],
+            )?;
+            app.manage(AppState { shared, events, audio, retry_item: retry_failed_item });
             // Only on first run: afterwards Windows' own startup switch is respected.
             let launcher = handle.autolaunch();
             if first_run {
@@ -505,17 +578,6 @@ pub fn run() {
                 // Rewrites an entry made before AUTOSTART_ARG existed; leaves a disabled one alone.
                 let _ = launcher.enable();
             }
-
-            let copy_last_item = MenuItem::with_id(app, "copy_last", "Copy last dictation", true, None::<&str>)?;
-            let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-            let dictionary_item = MenuItem::with_id(app, "dictionary", "Edit dictionary", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Dictate", true, None::<&str>)?;
-            let separator = PredefinedMenuItem::separator(app)?;
-            let separator_top = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(
-                app,
-                &[&copy_last_item, &separator_top, &settings_item, &dictionary_item, &separator, &quit_item],
-            )?;
             #[cfg(windows)]
             let tray = TrayIconBuilder::with_id("dictate")
                 .icon(app.default_window_icon().cloned().expect("app icon"))
@@ -538,6 +600,20 @@ pub fn run() {
                             None => controller::Event::Fail("Nothing dictated yet".into()),
                         };
                         let _ = state.events.send(event);
+                    }
+                    "retry_failed" => {
+                        let state = app.state::<AppState>();
+                        if let Some(newest) = recordings::list().into_iter().next() {
+                            let app = app.clone();
+                            let shared = state.shared.clone();
+                            let audio = state.audio.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = controller::retry_failed(app, shared, audio, newest.id, true).await;
+                            });
+                        } else {
+                            refresh_tray_failed(app);
+                            let _ = state.events.send(controller::Event::Notice("No failed dictation to retry".into()));
+                        }
                     }
                     "settings" => show_settings(app),
                     "dictionary" => {
@@ -589,7 +665,7 @@ pub fn run() {
 mod ipc_contract {
     use ts_rs::TS;
 
-    use crate::{audio, controller, overlay, settings, sync, KeySaved, SettingsView};
+    use crate::{audio, controller, overlay, recordings, settings, sync, KeySaved, SettingsView};
 
     fn render_ipc_dts() -> String {
         let cfg = ts_rs::Config::default();
@@ -598,6 +674,8 @@ mod ipc_contract {
             controller::ProblemArea::decl(&cfg),
             controller::ProblemFix::decl(&cfg),
             controller::Problem::decl(&cfg),
+            controller::RetryResult::decl(&cfg),
+            recordings::FailedRecording::decl(&cfg),
             sync::SyncStatus::decl(&cfg),
             SettingsView::decl(&cfg),
             KeySaved::decl(&cfg),
@@ -629,6 +707,9 @@ mod ipc_contract {
   open_system_settings: { args: { page: ProblemFix }; result: null };
   list_microphones: { args: undefined; result: Microphones };
   open_dictionary: { args: undefined; result: null };
+  retry_failed_recording: { args: { id: string }; result: RetryResult };
+  discard_failed_recording: { args: { id: string }; result: null };
+  open_failed_recordings_dir: { args: undefined; result: null };
   overlay_pill: { args: { x: number; y: number; width: number; height: number }; result: null };
   overlay_scale: { args: { ratio: number }; result: null };
   overlay_config: { args: undefined; result: OverlayConfig };

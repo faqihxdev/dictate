@@ -13,11 +13,16 @@
   const micStatus = $("micStatus");
   const optionsStatus = $("optionsStatus");
   const dictStatus = $("dictStatus");
+  const failedSection = $("failedSection");
+  const failedList = $("failedList");
+  const failedStatus = $("failedStatus");
+  const openFailedDir = /** @type {HTMLButtonElement} */ ($("openFailedDir"));
   const toggles = /** @type {HTMLInputElement[]} */ ([...document.querySelectorAll("[data-setting]")]);
 
   /** @typedef {"sounds" | "single_line_terminals" | "smart_formatting" | "launch_at_login"} BoolSetting */
   /** @typedef {keyof Settings} SettingKey */
   /** @typedef {{ text: string, error?: boolean, verified?: boolean }} KeyMessage */
+  /** @typedef {{ text: string, error?: boolean, ok?: boolean }} FailedMessage */
 
   // `confirmed` is what the app has saved; `wanted` is what the controls show.
   // Saves run one at a time, each sending the latest `wanted`.
@@ -29,6 +34,11 @@
   let view = null;
   /** @type {KeyMessage | null} */
   let keyMessage = null;
+  /** @type {FailedMessage | null} */
+  let failedMessage = null;
+  /** @type {Set<string>} */
+  const retryingIds = new Set();
+  let failedKey = "";
   let checkingKey = false;
   let micIds = "";
   let first = true;
@@ -98,6 +108,108 @@
       n === 0 && !view.sync.active ? "Select a word anywhere and press Ctrl\u00a0+\u00a0Caps\u00a0Lock to add it" : view.sync.label;
   }
 
+  /** @param {number} ms */
+  function formatDuration(ms) {
+    const total = Math.max(1, Math.round(ms / 1000));
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+  }
+
+  /** @param {number} ts */
+  function formatTime(ts) {
+    const d = new Date(ts);
+    const now = new Date();
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return time;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+    return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  }
+
+  function renderFailed(force = false) {
+    if (!view) return;
+    const items = view.failed_recordings;
+    const sig = `${items.map((r) => `${r.id}:${r.duration_ms}`).join("|")}|${[...retryingIds].sort().join(",")}`;
+    failedSection.hidden = items.length === 0 && !failedMessage;
+    openFailedDir.hidden = items.length === 0;
+    failedStatus.setAttribute("role", failedMessage?.error ? "alert" : "status");
+    setStatus(failedStatus, failedMessage?.text ?? "", Boolean(failedMessage?.error), Boolean(failedMessage?.ok));
+    if (!force && sig === failedKey) return;
+    failedKey = sig;
+    failedList.hidden = items.length === 0;
+    failedList.replaceChildren(
+      ...items.map((rec, i) => {
+        const li = document.createElement("li");
+        li.className = "failed-item";
+        const when = formatTime(rec.ts_ms);
+        const dur = formatDuration(rec.duration_ms);
+        const meta = document.createElement("span");
+        meta.className = "failed-meta";
+        const durEl = document.createElement("small");
+        durEl.textContent = dur;
+        meta.append(when, durEl);
+
+        const actions = document.createElement("span");
+        actions.className = "failed-actions";
+        const busy = retryingIds.has(rec.id);
+
+        const retryBtn = document.createElement("button");
+        if (i === 0) retryBtn.className = "primary";
+        retryBtn.textContent = busy ? "Retrying…" : "Retry";
+        retryBtn.disabled = busy;
+        retryBtn.setAttribute("aria-label", `Retry ${dur} recording from ${when}`);
+        retryBtn.addEventListener("click", () => retryFailed(rec.id));
+
+        const discardBtn = document.createElement("button");
+        discardBtn.className = "discard";
+        discardBtn.textContent = "×";
+        discardBtn.title = "Discard";
+        discardBtn.disabled = busy;
+        discardBtn.setAttribute("aria-label", `Discard ${dur} recording from ${when}`);
+        discardBtn.addEventListener("click", () => discardFailed(rec.id));
+
+        actions.append(retryBtn, discardBtn);
+        li.append(meta, actions);
+        return li;
+      }),
+    );
+  }
+
+  /** @param {string} id */
+  async function retryFailed(id) {
+    if (retryingIds.has(id)) return;
+    retryingIds.add(id);
+    failedMessage = null;
+    renderFailed(true);
+    try {
+      const res = await invoke("retry_failed_recording", { id });
+      failedMessage = { text: res.message, ok: true };
+    } catch (e) {
+      failedMessage = { text: String(e), error: true };
+    } finally {
+      retryingIds.delete(id);
+    }
+    view = await invoke("get_settings");
+    renderKey();
+    renderFailed(true);
+  }
+
+  /** @param {string} id */
+  async function discardFailed(id) {
+    if (retryingIds.has(id)) return;
+    failedMessage = null;
+    try {
+      await invoke("discard_failed_recording", { id });
+      view = await invoke("get_settings");
+      renderFailed(true);
+    } catch (e) {
+      failedMessage = { text: String(e), error: true };
+      renderFailed(true);
+    }
+  }
+
   function renderToggles() {
     if (!wanted) return;
     for (const t of toggles) {
@@ -121,6 +233,7 @@
       ? "Runs in the menu bar. Click its icon to reopen this window."
       : "Runs in the tray. Reopen this window from Start.";
     renderKey();
+    renderFailed();
     renderDictionary();
     renderStartupProblem();
     await refreshMics(true);
@@ -385,6 +498,12 @@
       .then(() => setStatus(dictStatus, ""))
       .catch(() => setStatus(dictStatus, "Couldn't open the dictionary in a text editor. Try again", true)),
   );
+  openFailedDir.addEventListener("click", () =>
+    invoke("open_failed_recordings_dir").catch(() => {
+      failedMessage = { text: "Couldn't open the recordings folder. Try again", error: true };
+      renderFailed(true);
+    }),
+  );
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     // A key typed but not saved is cleared by the first Esc, not lost with the window.
@@ -403,6 +522,7 @@
     const next = await invoke("get_settings");
     const problemChanged = JSON.stringify(next.problem) !== JSON.stringify(view.problem);
     view = { ...view, ...next, settings: view.settings };
+    renderFailed();
     renderDictionary();
     if (problemChanged) {
       // A new key problem replaces an old success line; other sections' problems leave it.
