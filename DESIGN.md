@@ -22,7 +22,7 @@ The owner dictates many times an hour on Windows 11 at 150% scale and on a MacBo
 - **The level meter keeps moving under reduced motion.** It is the only sign the microphone hears you, so it isn't decoration.
 - **The start tick plays at once**, before the microphone has opened. Starting feels instant; if the microphone then fails, the error tick and message follow.
 - **A dropped connection or timeout is retried once, automatically**, using the non-realtime batch model (`gemini-transcribe-1`) so long recordings never hit the live stream's pacing limit. A transcript that pasted nowhere, as when no text field had focus, is one tray click away: "Copy last dictation" copies the newest one from the history log.
-- **The Windows tray uses the app icon**, which is already black and white.
+- **The logo is white bars with no tile**, lit like a ridge. Small sizes are drawn one by one on whole pixels, with a faint dark edge that keeps them visible on a light taskbar. The Mac's app icon alone has a dark tile, because macOS 26 puts a light grey one behind a bare mark. The Mac's menu bar uses the same bars as a template image.
 - **Errors look different without colour.** Error flashes carry a white "!" disc, successes a check, neutral notices nothing.
 - **A newer recording owns the pill.** If an older dictation finishes while you are recording again, its text is still pasted or copied and logged, but its message isn't shown over the active recording.
 - **The overlay stays one size.** It is a fixed 288×56 window; long or enlarged text ends in an ellipsis rather than growing the pill onto a second line.

@@ -607,9 +607,14 @@ pub fn run() {
             app.manage(AppState { shared, events, audio, retry_item: retry_failed_item });
             set_up_autostart(&handle, first_run, saved.launch_at_login);
             #[cfg(windows)]
-            let tray = TrayIconBuilder::with_id("dictate")
-                .icon(app.default_window_icon().cloned().expect("app icon"))
-                .show_menu_on_left_click(false);
+            let tray = {
+                use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+                // At the size the tray draws it, because a scaled logo has blurred bars.
+                let size = unsafe { GetSystemMetrics(SM_CXSMICON) } as u32;
+                TrayIconBuilder::with_id("dictate")
+                    .icon(tauri::image::Image::from_app_icon_resource(size)?)
+                    .show_menu_on_left_click(false)
+            };
             #[cfg(target_os = "macos")]
             let tray = TrayIconBuilder::with_id("dictate")
                 .icon(tauri::include_image!("icons/tray.png"))
