@@ -21,7 +21,7 @@ use tauri::{
     window::Color,
     AppHandle, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
 };
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::{AutoLaunchManager, MacosLauncher, ManagerExt};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 struct AppState {
@@ -36,7 +36,7 @@ pub fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        focus(&w);
         return;
     }
     SETTINGS_SHOWN.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -50,6 +50,9 @@ pub fn show_settings(app: &AppHandle) {
         .maximizable(false)
         .minimizable(false)
         .center()
+        .focused(!settings::test_run())
+        // Windows may focus a window that is shown later, unless it can't take focus at all.
+        .focusable(!settings::test_run())
         .theme(Some(Theme::Dark))
         .background_color(Color(0, 0, 0, 255));
     // Reuse the overlay's args from tauri.conf.json so both windows share one WebView2 engine.
@@ -85,6 +88,12 @@ fn reveal(w: &tauri::WebviewWindow) {
     if !SETTINGS_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = w.center();
         let _ = w.show();
+        focus(w);
+    }
+}
+
+fn focus(w: &tauri::WebviewWindow) {
+    if !settings::test_run() {
         let _ = w.set_focus();
     }
 }
@@ -156,8 +165,13 @@ fn open_dictionary_file(state: &AppState) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// None in a test run, because the entry belongs to the installed copy.
+fn startup_entry(app: &AppHandle) -> Option<State<'_, AutoLaunchManager>> {
+    (!settings::test_run()).then(|| app.autolaunch())
+}
+
 fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    let launcher = app.autolaunch();
+    let Some(launcher) = startup_entry(app) else { return Ok(()) };
     let current = launcher.is_enabled().unwrap_or(false);
     let result = if enabled && !current {
         launcher.enable()
@@ -167,6 +181,22 @@ fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
         Ok(())
     };
     result.map_err(|_| "Couldn't change the startup setting".to_string())
+}
+
+/// Only on first run: afterwards Windows' own startup switch is respected.
+fn set_up_autostart(app: &AppHandle, first_run: bool, wanted: bool) {
+    let Some(launcher) = startup_entry(app) else { return };
+    if first_run {
+        if apply_autostart(app, wanted).is_err() {
+            app.state::<AppState>().shared.set_problem(
+                controller::ProblemArea::Startup,
+                "Couldn't turn on Start with Windows. Turn the switch on to try again.",
+            );
+        }
+    } else if launcher.is_enabled().unwrap_or(false) {
+        // Rewrites an entry made before AUTOSTART_ARG existed; leaves a disabled one alone.
+        let _ = launcher.enable();
+    }
 }
 
 const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
@@ -565,19 +595,7 @@ pub fn run() {
                 ],
             )?;
             app.manage(AppState { shared, events, audio, retry_item: retry_failed_item });
-            // Only on first run: afterwards Windows' own startup switch is respected.
-            let launcher = handle.autolaunch();
-            if first_run {
-                if apply_autostart(&handle, saved.launch_at_login).is_err() {
-                    handle.state::<AppState>().shared.set_problem(
-                        controller::ProblemArea::Startup,
-                        "Couldn't turn on Start with Windows. Turn the switch on to try again.",
-                    );
-                }
-            } else if launcher.is_enabled().unwrap_or(false) {
-                // Rewrites an entry made before AUTOSTART_ARG existed; leaves a disabled one alone.
-                let _ = launcher.enable();
-            }
+            set_up_autostart(&handle, first_run, saved.launch_at_login);
             #[cfg(windows)]
             let tray = TrayIconBuilder::with_id("dictate")
                 .icon(app.default_window_icon().cloned().expect("app icon"))

@@ -174,6 +174,9 @@ fn sync_once(agent: &ureq::Agent, config: &Config, store: &Store) -> Result<bool
 }
 
 pub fn start(shared: Arc<Shared>) {
+    if settings::test_run() {
+        return;
+    }
     thread::Builder::new()
         .name("sync".into())
         .spawn(move || {

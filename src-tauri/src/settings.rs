@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::OnceLock};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -26,6 +26,13 @@ impl Default for Settings {
             microphone_name: None,
         }
     }
+}
+
+/// DICTATE_TEST_KEYS=1 marks a scripted run beside the installed copy. It leaves the real
+/// keyboard, the focused window, the synced dictionary and the startup entry alone.
+pub fn test_run() -> bool {
+    static TEST_RUN: OnceLock<bool> = OnceLock::new();
+    *TEST_RUN.get_or_init(|| std::env::var_os("DICTATE_TEST_KEYS").is_some_and(|v| v == "1"))
 }
 
 pub fn data_dir() -> PathBuf {

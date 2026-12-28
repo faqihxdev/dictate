@@ -144,6 +144,9 @@ fn wait_for_accessibility() {
 }
 
 pub fn start_hook() {
+    if crate::settings::test_run() {
+        return;
+    }
     thread::Builder::new()
         .name("hotkey".into())
         .spawn(|| unsafe {
