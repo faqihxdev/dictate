@@ -157,7 +157,7 @@ fn list_in(dir: &Path) -> Vec<FailedRecording> {
             Some(FailedRecording { id, ts_ms, duration_ms: duration_ms_of_file_len(meta.len()) })
         })
         .collect();
-    items.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+    items.sort_by_key(|item| std::cmp::Reverse(item.ts_ms));
     items
 }
 

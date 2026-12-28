@@ -716,10 +716,7 @@ mod tests {
         for p in entries {
             let bytes = std::fs::read(&p).unwrap();
             if bytes.len() > 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-                let pcm = &bytes[44..];
-                for pair in pcm.chunks_exact(2) {
-                    samples.push(i16::from_le_bytes([pair[0], pair[1]]));
-                }
+                samples.extend(bytes[44..].as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes));
                 if samples.len() * 2 + 44 > INLINE_WAV_MAX + 200_000 {
                     break;
                 }
