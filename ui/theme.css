@@ -1,0 +1,37 @@
+/* Shared by both windows. The look follows shadcn/ui preset b1VlIttK (Luma, neutral, Inter,
+   translucent menus). The tint is darker than the preset's, so grey text keeps 4.5:1 over a
+   white page. The desktop blur under it is native: see src-tauri/src/glass.rs. */
+@font-face {
+  font-family: Inter;
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+:root {
+  color-scheme: dark;
+  --text: #fafafa;
+  --muted: rgb(250 250 250 / .66);
+  --edge: rgb(250 250 250 / .11);
+  --tint: rgb(16 16 16 / .8);
+  --control: rgb(255 255 255 / .12);
+  --control-hover: rgb(255 255 255 / .19);
+  --control-press: rgb(255 255 255 / .25);
+  --solid: #e5e5e5;
+  --on-solid: #171717;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: transparent; }
+body {
+  font: 500 13px/1.35 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--text); user-select: none; cursor: default;
+}
+button, input, select { font: inherit; color: inherit; border: 0; margin: 0; outline: none; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.glass { background: var(--tint); border: 1px solid var(--edge); }
+
+/* Only WebKit, so only the Mac, knows this font. Its blur is already darkened by the system. */
+@supports (font: -apple-system-body) { :root { --tint: rgb(16 16 16 / .5); } }
+@media (prefers-reduced-transparency: reduce) { :root { --tint: #101010; } }
+@media (forced-colors: active) { .glass { background: Canvas; border-color: CanvasText; } }

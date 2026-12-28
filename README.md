@@ -2,7 +2,7 @@
 
 A native Windows and macOS tray app for low-latency voice dictation, powered by Gemini Transcribe Live 1.
 
-Dictate is a 2.3 MB bring-your-own-key desktop app, a good fit if you already have a Gemini subscription with API credits or a Google AI Studio key. It streams 16 kHz audio over a pre-warmed WebSocket, applies smart formatting and custom vocabulary, adapts to the text around your cursor, and pastes into whatever app has focus without taking focus.
+Dictate is a 2.4 MB bring-your-own-key desktop app, a good fit if you already have a Gemini subscription with API credits or a Google AI Studio key. It streams 16 kHz audio over a pre-warmed WebSocket, applies smart formatting and custom vocabulary, adapts to the text around your cursor, and pastes into whatever app has focus without taking focus.
 
 [Checks](https://github.com/faqihxdev/dictate/actions/workflows/ci.yml)
 
@@ -22,7 +22,7 @@ A single Rust and Tauri process owns the global keyboard hook, a dedicated `cpal
 | Low-latency streaming | Pre-warms the Gemini Live WebSocket after each dictation (45 s TTL), keeps a 300 ms microphone pre-roll, streams 100 ms PCM chunks, and retries once automatically with the buffered audio if a connection drops. |
 | Smart formatting and vocabulary | Runs Gemini Transcribe Live 1 in SMART or VERBATIM mode with up to 1,000 custom vocabulary terms (100 newest sent per session) and local `spoken -> written` replacements. Ctrl + Caps Lock adds the selected word to `dictionary.txt`. |
 | Cursor-aware pasting | Reads text before and after the cursor while Gemini finishes, adding leading spaces, lowercasing mid-sentence continuations while keeping dictionary terms capitalised, and dropping trailing periods when a sentence continues. Terminals receive single-line text and `Ctrl+Shift+V` on Windows. |
-| Non-activating overlay | Monochrome floating pill stays click-through except over the hands-free buttons and never steals window focus (`WS_EX_NOACTIVATE` on Windows, non-activating `NSPanel` on macOS). |
+| Non-activating overlay | A floating pill of dark glass, blurred natively by the window system, stays click-through except over the hands-free buttons and never steals window focus (`WS_EX_NOACTIVATE` on Windows, non-activating `NSPanel` on macOS). |
 | Microphone recovery | Survives USB audio `Xrun` stutters, reopens the stream up to 3 times if a device resets mid-dictation, and catches a muted or dead microphone locally instead of waiting for a Gemini timeout. |
 | Cross-machine dictionary sync | Optional Cloudflare Worker (`sync/`) merges `dictionary.txt` across machines using per-line timestamps and tombstones in SQLite Durable Objects. Dictation reads only the local file and never waits on sync. |
 | Typed IPC and checks | Rust IPC structs and enums generate `types/ipc.d.ts`, strict `tsc` checks the plain-JS UI against it, and `pnpm check` runs `oxlint`, TypeScript, `vitest`, `clippy -D warnings`, and `cargo test`. |

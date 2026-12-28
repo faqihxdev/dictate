@@ -3,27 +3,23 @@
 <head>
 <meta charset="utf-8">
 <title>Dictate overlay</title>
+<link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="theme.css">
 <style>
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-  body {
-    display: flex; align-items: flex-end; justify-content: center;
-    font: 500 12px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-    color: #e6e6e6; user-select: none; cursor: default;
-  }
+  /* overlay.js moves the blur under the pill with these same timings. */
+  html, body { height: 100%; overflow: hidden; }
+  body { display: flex; align-items: flex-end; justify-content: center; font-size: 12px; line-height: 1; }
   .pill {
     display: flex; align-items: center; justify-content: center; gap: 8px;
-    box-sizing: border-box; height: 32px; padding: 0 12px; margin-bottom: 14px;
+    height: 32px; padding: 0 12px; margin-bottom: 14px;
     max-width: calc(100vw - 16px); overflow: hidden;
-    border-radius: 16px; background: #000; border: 1px solid #2b2b2b;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, .4);
-    transform-origin: 50% 100%;
-    animation: in 120ms cubic-bezier(.2, .8, .2, 1);
-    transition: width 140ms cubic-bezier(.2, .8, .2, 1);
+    border-radius: 16px; box-shadow: 0 2px 10px rgb(0 0 0 / .35);
+    animation: in 120ms var(--ease);
+    transition: width 140ms var(--ease);
   }
-  .pill[hidden] { display: none; }
-  .pill.out { opacity: 0; transform: translateY(3px); transition: opacity 100ms ease-in, transform 100ms ease-in; }
+  .pill.out { opacity: 0; transition: opacity 100ms ease-in; }
   .pill[data-state="handsfree"] { padding: 0 3px; }
-  @keyframes in { from { opacity: 0; transform: translateY(4px) scale(.96); } }
+  @keyframes in { from { opacity: 0; } }
 
   .bars { display: flex; align-items: center; gap: 2px; height: 16px; flex: none; }
   .bars i {
@@ -36,28 +32,25 @@
   .dots i:nth-child(3) { animation-delay: 300ms; }
   @keyframes dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 
-  .timer { color: #a0a0a0; font-variant-numeric: tabular-nums; flex: none; }
-  /* Trim each text box to cap height so flex centring centres the letters themselves;
-     Segoe UI's tall ascender otherwise leaves them about 0.6 px low. */
+  .timer { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  /* Trim each text box to cap height so flex centring centres the letters themselves. */
   .timer, .msg > span { text-box: trim-both cap alphabetic; }
-  .timer.ending { color: #fff; }
+  .timer.ending { color: var(--text); }
   .msg { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-  /* clip with a margin keeps descenders visible outside the trimmed box. */
-  .msg > span { overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; min-width: 0; }
+  /* Descenders hang below the trimmed box, so only the width is clipped. */
+  .msg > span { overflow-x: clip; text-overflow: ellipsis; min-width: 0; }
   .msg > .fixed { flex: none; }
   .check { box-sizing: border-box; width: 14px; height: 14px; padding: 1px; flex: none; }
   .bang {
     width: 14px; height: 14px; flex: none; border-radius: 50%; background: #fff; color: #000;
-    font: 700 10px/13px "Segoe UI", system-ui, sans-serif; text-align: center;
-    box-sizing: border-box; padding-bottom: 1px;
+    font: 700 10px/14px Inter, sans-serif; text-align: center;
   }
   .btn {
-    all: unset; box-sizing: border-box; width: 24px; height: 24px; flex: none; border-radius: 50%;
-    display: grid; place-items: center; background: #1c1c1c; color: #c8c8c8;
+    width: 24px; height: 24px; padding: 0; flex: none; border-radius: 50%;
+    display: grid; place-items: center; background: var(--control); color: var(--text);
   }
-  .btn:hover { background: #2e2e2e; color: #fff; }
-  .btn:active { background: #3a3a3a; }
-  .btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+  .btn:hover { background: var(--control-hover); }
+  .btn:active { background: var(--control-press); }
   .btn svg { width: 9px; height: 9px; }
   .stop { background: #fff; color: #000; }
   .stop:hover { background: #d9d9d9; color: #000; }
@@ -84,7 +77,7 @@
   /* In hands-free the hint takes exactly the meter's 70 px, so Stop doesn't move. */
   [data-state="handsfree"].silent .bang { display: none; }
   [data-state="handsfree"].silent .msg { width: 70px; justify-content: center; }
-  [data-state="finishing"] .msg { color: #a0a0a0; }
+  [data-state="finishing"] .msg { color: var(--muted); }
 
   /* The dots only pulse in place, so they keep going: they're the sign it's working. */
   @media (prefers-reduced-motion: reduce) {
@@ -92,7 +85,6 @@
     .pill, .bars i { transition: none; }
   }
   @media (forced-colors: active) {
-    .pill { border-color: CanvasText; }
     .bars i, .dots i { background: CanvasText; forced-color-adjust: none; }
     .check path { stroke: CanvasText; }
     .bang { background: CanvasText; color: Canvas; forced-color-adjust: none; }
@@ -103,7 +95,7 @@
 </head>
 <body>
   <div id="live" class="live" role="status" aria-live="polite"></div>
-  <div id="pill" class="pill" data-state="hidden" hidden>
+  <div id="pill" class="pill glass" data-state="hidden" hidden>
     <button id="cancel" class="btn" aria-label="Cancel dictation" title="Cancel (Esc)">
       <svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1l6 6M7 1L1 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
     </button>
@@ -117,6 +109,6 @@
     <svg class="check" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.2l2.3 2.3L8.5 2.8" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="msg" class="msg"></span>
   </div>
-  <script src="overlay.js"></script>
+  <script type="module" src="overlay.js"></script>
 </body>
 </html>

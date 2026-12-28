@@ -10,6 +10,8 @@ use std::sync::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+use crate::glass;
+
 /// The pill sits 14 px above the window's bottom edge to leave room for its shadow.
 const MARGIN_BOTTOM: f64 = 12.0;
 
@@ -69,7 +71,7 @@ fn window_size(app: &AppHandle) -> (f64, f64) {
         .iter()
         .find(|w| w.label == "overlay")
         .map(|w| (w.width, w.height))
-        .unwrap_or((280.0, 56.0))
+        .unwrap_or((288.0, 56.0))
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -83,6 +85,8 @@ pub fn init(app: &AppHandle) {
         // platform::click_through, which never asks tao to re-apply its styles.
         let _ = w.set_ignore_cursor_events(true);
         platform::init(&w);
+        // Set up now, so the first dictation doesn't wait for it.
+        glass::place(&w, None, 0, false);
     }
 }
 
@@ -116,18 +120,18 @@ const FADE: std::time::Duration = std::time::Duration::from_millis(110);
 
 /// Bumped on every overlay change, so only the newest tracker keeps running.
 static TRACKING: AtomicU64 = AtomicU64::new(0);
-/// The pill's bounds inside the overlay window in CSS px, as the page reports them.
-static PILL: Mutex<Option<[f64; 4]>> = Mutex::new(None);
+/// The pill's bounds inside the overlay window, as the page reports them.
+static PILL: Mutex<Option<glass::Pane>> = Mutex::new(None);
 /// How much larger than the display scale the page draws: Windows text scaling.
 /// Stored as f64 bits; 1.0 until the page reports it.
 static TEXT_SCALE: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
 
-pub fn set_pill(rect: [f64; 4]) {
-    *PILL.lock().unwrap() = Some(rect);
+pub fn set_pill(pane: glass::Pane) {
+    *PILL.lock().unwrap() = Some(pane);
 }
 
 /// The page reports its device pixel ratio; dividing out the display scale leaves
-/// the text scale, and the window grows by it so the page keeps its 280×56 layout.
+/// the text scale, and the window grows by it so the page keeps its 288×56 layout.
 pub fn set_pixel_ratio(app: &AppHandle, ratio: f64) {
     let Some(w) = window(app) else { return };
     let display = w.scale_factor().unwrap_or(1.0);
@@ -148,11 +152,9 @@ fn track_cursor(w: WebviewWindow, generation: u64) {
             let over = (|| {
                 let cursor = w.app_handle().cursor_position().ok()?;
                 let origin = w.outer_position().ok()?;
-                let scale = w.scale_factor().ok()? * text_scale();
-                let (default_w, default_h) = window_size(w.app_handle());
-                let [x, y, width, height] = PILL.lock().unwrap().unwrap_or([0.0, 0.0, default_w, default_h]);
-                let (cx, cy) = ((cursor.x - origin.x as f64) / scale, (cursor.y - origin.y as f64) / scale);
-                Some(cx >= x && cx <= x + width && cy >= y && cy <= y + height)
+                let pill = (*PILL.lock().unwrap())?;
+                let (x, y) = (cursor.x as f32 - origin.x as f32 - pill.x, cursor.y as f32 - origin.y as f32 - pill.y);
+                Some((0.0..=pill.width).contains(&x) && (0.0..=pill.height).contains(&y))
             })()
             .unwrap_or(false);
             if over != catching {

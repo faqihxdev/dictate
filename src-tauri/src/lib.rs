@@ -2,6 +2,7 @@ mod audio;
 mod controller;
 mod dictionary;
 mod fit;
+mod glass;
 mod hotkey;
 mod overlay;
 mod paste;
@@ -18,8 +19,7 @@ use settings::Settings;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    window::Color,
-    AppHandle, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::{AutoLaunchManager, MacosLauncher, ManagerExt};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -30,6 +30,9 @@ struct AppState {
     audio: Arc<audio::Audio>,
     retry_item: MenuItem<tauri::Wry>,
 }
+
+/// The Settings panel plus the room around it for its shadow, in CSS px.
+const SETTINGS_WIDTH: f64 = 356.0;
 
 /// Created on demand and destroyed on close, so only the overlay's webview stays resident.
 pub fn show_settings(app: &AppHandle) {
@@ -44,17 +47,20 @@ pub fn show_settings(app: &AppHandle) {
     let builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Dictate Settings")
         // Tall enough that the first measurement never wraps around a scrollbar.
-        .inner_size(360.0, 900.0)
+        .inner_size(SETTINGS_WIDTH, 900.0)
         .visible(false)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .center()
+        // The page draws the whole window: see glass.rs for the blur behind it.
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
         .focused(!settings::test_run())
         // Windows may focus a window that is shown later, unless it can't take focus at all.
         .focusable(!settings::test_run())
-        .theme(Some(Theme::Dark))
-        .background_color(Color(0, 0, 0, 255));
+        .theme(Some(Theme::Dark));
     // Reuse the overlay's args from tauri.conf.json so both windows share one WebView2 engine.
     #[cfg(windows)]
     let builder = match app
@@ -68,10 +74,6 @@ pub fn show_settings(app: &AppHandle) {
         Some(args) => builder.additional_browser_args(args),
         None => builder,
     };
-    // Tauri's default macOS title bar lets the content view run under it, so a
-    // content-sized window would cut off the page's last 32 pt.
-    #[cfg(target_os = "macos")]
-    let builder = builder.title_bar_style(tauri::TitleBarStyle::Transparent);
     if let Ok(w) = builder.build() {
         // Shown anyway if the page never reports its height.
         tauri::async_runtime::spawn(async move {
@@ -84,7 +86,7 @@ pub fn show_settings(app: &AppHandle) {
 /// Whether the current Settings window has been shown since it was created.
 static SETTINGS_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn reveal(w: &tauri::WebviewWindow) {
+fn reveal(w: &WebviewWindow) {
     if !SETTINGS_SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let _ = w.center();
         let _ = w.show();
@@ -92,33 +94,37 @@ fn reveal(w: &tauri::WebviewWindow) {
     }
 }
 
-fn focus(w: &tauri::WebviewWindow) {
+fn focus(w: &WebviewWindow) {
     if !settings::test_run() {
         let _ = w.set_focus();
     }
 }
 
 /// Sizes Settings to its content, capped to the screen, then shows it. The page
-/// reports its height in CSS px and its device pixel ratio, which includes
-/// Windows text scaling; the window keeps a 360 CSS px wide layout at any scale.
-/// Returns false when the content is taller than the screen allows; the page then
-/// switches to its compact layout and reports again (`compact`), and only then is
-/// the window shown, so it doesn't visibly resize.
+/// reports its height in CSS px and its device pixel ratio, which includes Windows
+/// text scaling. Returns whether all of it fits; past the cap, the page scrolls.
 #[tauri::command]
-fn fit_settings(app: AppHandle, height: f64, ratio: f64, compact: bool) -> bool {
-    let Some(w) = app.get_webview_window("settings") else { return true };
-    let Ok(scale) = w.scale_factor() else { return true };
-    let ratio = ratio.max(scale);
-    let screen = w.current_monitor().ok().flatten().map(|m| m.work_area().size).unwrap_or(tauri::PhysicalSize::new(1920, 1080));
-    let width = (360.0 * ratio).min(screen.width as f64 - 40.0 * scale);
-    let limit = screen.height as f64 - 80.0 * scale;
-    let fits = height * ratio <= limit;
-    let physical = (height * ratio).clamp(200.0 * scale, limit);
-    let _ = w.set_size(tauri::PhysicalSize::new(width, physical));
-    if fits || compact {
+fn fit_settings(app: AppHandle, height: f64, ratio: f64) -> bool {
+    let Some(w) = app.get_webview_window("settings") else { return false };
+    let (Ok(scale), Ok(Some(monitor))) = (w.scale_factor(), w.current_monitor()) else {
         reveal(&w);
+        return false;
+    };
+    let ratio = ratio.max(scale);
+    let area = monitor.work_area();
+    let (wanted, most) = (height * ratio, area.size.height as f64);
+    let width = (SETTINGS_WIDTH * ratio).min(area.size.width as f64);
+    let height = wanted.min(most);
+    let _ = w.set_size(tauri::PhysicalSize::new(width, height));
+    // Opening a section near the bottom of the screen moves the window up, not off it.
+    if let Ok(at) = w.outer_position() {
+        let lowest = area.position.y + area.size.height as i32 - height as i32;
+        if at.y > lowest {
+            let _ = w.set_position(tauri::PhysicalPosition::new(at.x, lowest));
+        }
     }
-    fits
+    reveal(&w);
+    wanted <= most
 }
 
 /// The overlay page reports its device pixel ratio, from which it learns the text scale.
@@ -404,9 +410,13 @@ fn open_failed_recordings_dir() -> Result<(), String> {
     command.arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Keeps the blur under whatever the calling page draws. See glass.rs.
 #[tauri::command]
-fn overlay_pill(x: f64, y: f64, width: f64, height: f64) {
-    overlay::set_pill([x, y, width, height]);
+fn place_glass(window: WebviewWindow, pane: Option<glass::Pane>, ms: u32, enter: bool) {
+    if let (true, Some(pane)) = (window.label() == "overlay", pane) {
+        overlay::set_pill(pane);
+    }
+    glass::place(&window, pane, ms, enter);
 }
 
 #[tauri::command]
@@ -534,7 +544,7 @@ pub fn run() {
             retry_failed_recording,
             discard_failed_recording,
             open_failed_recordings_dir,
-            overlay_pill,
+            place_glass,
             overlay_scale,
             overlay_config,
             overlay_action
@@ -683,7 +693,7 @@ pub fn run() {
 mod ipc_contract {
     use ts_rs::TS;
 
-    use crate::{audio, controller, overlay, recordings, settings, sync, KeySaved, SettingsView};
+    use crate::{audio, controller, glass, overlay, recordings, settings, sync, KeySaved, SettingsView};
 
     fn render_ipc_dts() -> String {
         let cfg = ts_rs::Config::default();
@@ -704,6 +714,7 @@ mod ipc_contract {
             overlay::Action::decl(&cfg),
             overlay::View::decl(&cfg),
             overlay::Config::decl(&cfg),
+            glass::Pane::decl(&cfg),
         ];
 
         let mut out = String::from(
@@ -721,14 +732,14 @@ mod ipc_contract {
   set_api_key: { args: { key: string }; result: KeySaved };
   open_key_page: { args: undefined; result: null };
   close_settings: { args: undefined; result: null };
-  fit_settings: { args: { height: number; ratio: number; compact: boolean }; result: boolean };
+  fit_settings: { args: { height: number; ratio: number }; result: boolean };
   open_system_settings: { args: { page: ProblemFix }; result: null };
   list_microphones: { args: undefined; result: Microphones };
   open_dictionary: { args: undefined; result: null };
   retry_failed_recording: { args: { id: string }; result: RetryResult };
   discard_failed_recording: { args: { id: string }; result: null };
   open_failed_recordings_dir: { args: undefined; result: null };
-  overlay_pill: { args: { x: number; y: number; width: number; height: number }; result: null };
+  place_glass: { args: { pane: GlassPane | null; ms: number; enter: boolean }; result: null };
   overlay_scale: { args: { ratio: number }; result: null };
   overlay_config: { args: undefined; result: OverlayConfig };
   overlay_action: { args: { action: OverlayAction }; result: null };

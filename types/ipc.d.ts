@@ -65,20 +65,22 @@ tone?: OverlayTone, };
 
 type OverlayConfig = { hands_free_max_s: number, warn_s: number, silent: number, };
 
+type GlassPane = { x: number, y: number, width: number, height: number, radius: number, };
+
 interface TauriCommands {
   get_settings: { args: undefined; result: SettingsView };
   save_settings: { args: { settings: Settings }; result: null };
   set_api_key: { args: { key: string }; result: KeySaved };
   open_key_page: { args: undefined; result: null };
   close_settings: { args: undefined; result: null };
-  fit_settings: { args: { height: number; ratio: number; compact: boolean }; result: boolean };
+  fit_settings: { args: { height: number; ratio: number }; result: boolean };
   open_system_settings: { args: { page: ProblemFix }; result: null };
   list_microphones: { args: undefined; result: Microphones };
   open_dictionary: { args: undefined; result: null };
   retry_failed_recording: { args: { id: string }; result: RetryResult };
   discard_failed_recording: { args: { id: string }; result: null };
   open_failed_recordings_dir: { args: undefined; result: null };
-  overlay_pill: { args: { x: number; y: number; width: number; height: number }; result: null };
+  place_glass: { args: { pane: GlassPane | null; ms: number; enter: boolean }; result: null };
   overlay_scale: { args: { ratio: number }; result: null };
   overlay_config: { args: undefined; result: OverlayConfig };
   overlay_action: { args: { action: OverlayAction }; result: null };

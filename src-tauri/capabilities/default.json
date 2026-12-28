@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Overlay and settings windows",
   "windows": ["overlay", "settings"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }
