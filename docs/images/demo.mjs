@@ -33,10 +33,6 @@ async function record() {
     });
     const { scene } = await prepare(page, { slow: 10 });
     await page.addInitScript(() => {
-      // Chromium slows the timestamps it passes to frame callbacks along with CSS animations, and
-      // slowclock.mjs slows them again. The pill's meter and timer read them.
-      const request = window.requestAnimationFrame;
-      window.requestAnimationFrame = (run) => request(() => run(performance.now()));
       if (window === top) return;
       window.__TAURI__ = {
         event: { listen: async (event, handler) => top.app.listen(event, handler) },
