@@ -3,6 +3,7 @@ name = "dictate"
 version = "0.1.0"
 description = "Hold Caps Lock to dictate into any app"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "dictate_lib"

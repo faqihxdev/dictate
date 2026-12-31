@@ -1,0 +1,31 @@
+{
+  "size": [1600, 892],
+  "bar": { "height": 68, "fontSize": 29, "background": "#101010", "text": "#fafafa", "accent": "#e5e5e5" },
+  "scenes": [
+    {
+      "frames": "hold",
+      "caption": "Hold Caps Lock and talk",
+      "camera": [{ "at": 0.1, "over": 0.9, "focus": [680, 481], "zoom": 1.6 }]
+    },
+    {
+      "frames": "paste",
+      "caption": "Let go, and it pastes to fit the sentence",
+      "camera": [{ "at": 0, "focus": [680, 481], "zoom": 1.6 }]
+    },
+    {
+      "frames": "hands-free",
+      "caption": "Double-tap to talk hands-free",
+      "camera": [{ "at": 0, "focus": [680, 481], "zoom": 1.6 }]
+    },
+    {
+      "frames": "stop",
+      "caption": "Tap again to paste, in any app",
+      "camera": [{ "at": 0, "focus": [680, 481], "zoom": 1.6 }]
+    },
+    {
+      "frames": "dictionary",
+      "caption": "Ctrl + Caps Lock teaches it the selected word",
+      "camera": [{ "at": 0, "focus": [680, 481], "zoom": 1.6 }]
+    }
+  ]
+}

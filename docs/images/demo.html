@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Made-up desktop for demo.mjs</title>
+<style>
+  @font-face { font-family:Inter; src:url("ui/fonts/inter.woff2") format("woff2"); font-weight:100 900 }
+  * { box-sizing:border-box }
+  body { margin:0; height:100vh; overflow:hidden; font:15px/1.5 Inter,sans-serif;
+    background:radial-gradient(90% 120% at 12% 0%,#86a5c6,transparent 60%),radial-gradient(80% 110% at 92% 8%,#a48fbb,transparent 62%),linear-gradient(#5f7ea3,#5d5a66) }
+  .window { position:absolute; left:280px; top:186px; width:800px; height:386px; display:none; flex-direction:column; border-radius:12px; overflow:hidden; box-shadow:0 0 0 1px #0003,0 22px 54px #0005 }
+  .window.shown { display:flex }
+  .bar { flex:none; display:flex; align-items:center; height:42px; padding:0 18px; font-size:13px }
+  .bar b { margin-left:auto; display:flex; gap:16px; font-weight:400; opacity:.6 }
+
+  #notes { background:#fff; color:#1c1c1e }
+  #notes .bar { background:#f3f3f4; color:#5c5c60 }
+  #notes main { padding:44px 56px; font-size:20px; line-height:1.6 }
+  #notes h1 { margin:0 0 20px; font-size:31px; line-height:1.2; letter-spacing:-.02em }
+  #notes p { margin:0 0 20px }
+  #notes .old { color:#7a7a80 }
+  .caret { display:inline-block; width:2px; height:1.2em; margin:0 -1px; vertical-align:-.22em; background:currentColor; animation:blink 1.06s steps(1,end) infinite }
+  @keyframes blink { 50% { opacity:0 } }
+  #name { border-radius:2px; padding:3px 0 }
+  #name.selected { background:#b5d3f7; color:#1c1c1e }
+  #notes:has(.selected) .caret { display:none }
+
+  #terminal { background:#16181d; color:#c9ced8; font:18px/1.65 "Cascadia Mono",Consolas,monospace }
+  #terminal .bar { background:#0f1115; color:#8f96a3; font-family:Inter,sans-serif }
+  #terminal main { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:20px; padding:24px 30px 30px }
+  #terminal p { margin:0 }
+  #terminal .dim { color:#868d9b }
+  #terminal .prompt { border:1px solid #3d434f; border-radius:9px; padding:13px 18px; min-height:58px; color:#f0f2f6 }
+
+  /* Stands in for glass.rs, which blurs the desktop under the pill. */
+  #glass { position:absolute; opacity:0; backdrop-filter:blur(24px) saturate(1.4) }
+  /* The app's own 288x56 window, 12 px above the taskbar's edge. */
+  #overlay { position:absolute; left:536px; top:622px; width:288px; height:56px; border:0; color-scheme:dark }
+
+  /* Not part of the app: what the hands and the voice are doing. */
+  #keys { position:absolute; right:850px; top:627px; display:flex; gap:9px }
+  kbd { display:none; height:40px; padding:0 15px; border-radius:9px; background:#fff; color:#2a2a2d; font:600 15px/40px Inter,sans-serif; box-shadow:0 3px 0 #0004,0 5px 12px #0003; transition:transform 70ms,box-shadow 70ms,background 70ms,color 70ms }
+  kbd.shown { display:block }
+  kbd.down { transform:translateY(3px); background:#1b1b1d; color:#fff; box-shadow:0 0 0 #0004,0 0 0 5px #fff5 }
+  #voice { position:absolute; left:856px; top:648px; width:236px; transform:translateY(-50%); color:#fff; font-size:17px; font-weight:500; line-height:1.4; text-shadow:0 1px 8px #0006; transition:opacity 200ms }
+  #voice i { font-style:normal; opacity:0; transition:opacity 140ms }
+  #voice i.said { opacity:1 }
+</style>
+<div class="window" id="notes">
+  <div class="bar">Notes<b><i>–</i><i>×</i></b></div>
+  <main>
+    <h1>Launch update</h1>
+    <p class="old">The pricing page is ready, and <span id="name">Loomwick</span> signed off on the new plan.</p>
+    <p>I'll send the draft<span id="fitted"></span><span class="caret"></span>.</p>
+  </main>
+</div>
+<div class="window" id="terminal">
+  <div class="bar">Terminal<b><i>–</i><i>×</i></b></div>
+  <main>
+    <p class="dim">~/projects/uploader</p>
+    <p>All 14 tests pass. What should I change next?</p>
+    <p class="prompt"><span class="dim">&gt; </span><span id="typed"></span><span class="caret"></span></p>
+  </main>
+</div>
+<div id="glass"></div>
+<iframe id="overlay" src="ui/overlay.html"></iframe>
+<div id="keys"><kbd id="ctrl">Ctrl</kbd><kbd id="caps">Caps Lock</kbd></div>
+<div id="voice"></div>
+<script>
+  "use strict";
+  const element = id => document.getElementById(id);
+  const handlers = {};
+  let speaking = 0;
+
+  // Answers ui/overlay.js the way the Rust side does. Shapes: overlay.rs and controller.rs.
+  window.app = {
+    listen(event,handler) { handlers[event] = handler; app.ready = true; },
+    invoke(command,args) {
+      if (command === "overlay_config") return {hands_free_max_s:590,warn_s:20,silent:0.001};
+      if (command !== "place_glass") return;
+      const {pane,ms,enter} = args, glass = element("glass");
+      if (!pane) return void glass.animate({opacity:0},{duration:ms,fill:"forwards"});
+      const box = element("overlay").getBoundingClientRect(), px = v => v / devicePixelRatio + "px";
+      const to = {left:`calc(${box.x}px + ${px(pane.x)})`,top:`calc(${box.y}px + ${px(pane.y)})`,width:px(pane.width),height:px(pane.height),borderRadius:px(pane.radius)};
+      if (enter) glass.getAnimations().forEach(animation => animation.cancel());
+      glass.animate(enter ? [{...to,opacity:0},{...to,opacity:1}] : {...to,opacity:1},{duration:ms,fill:"forwards",easing:"cubic-bezier(.2,.8,.2,1)"});
+    },
+    pill: (state,text,tone) => handlers.overlay({payload:{state,text,tone}}),
+    show(id) { for (const window of document.querySelectorAll(".window")) window.classList.toggle("shown",window.id === id); },
+    keys(...names) { for (const key of document.querySelectorAll("kbd")) key.classList.toggle("shown",names.includes(key.id)); },
+    press: (id,down) => element(id).classList.toggle("down",down),
+
+    // Words appear as they are said, and the level follows them like the microphone's RMS does.
+    async say(text,seconds) {
+      const words = text.split(" ").map(word => Object.assign(document.createElement("i"),{textContent:word}));
+      element("voice").replaceChildren(...words.flatMap(word => [word," "]));
+      words[0].prepend("“");
+      words.at(-1).append("”");
+      element("voice").style.opacity = 1;
+      const total = text.length;
+      for (const word of words) {
+        word.className = "said";
+        speaking = performance.now();
+        const length = word.textContent.length, pause = word.textContent.endsWith(",") ? 0.15 : 0;
+        await new Promise(done => setTimeout(done,length / total * seconds * 1000));
+        if (pause) { speaking = 0; await new Promise(done => setTimeout(done,pause * 1000)); }
+      }
+      speaking = 0;
+    },
+    quiet() { element("voice").style.opacity = 0; },
+    paste: (id,text) => { element(id).textContent += text; },
+  };
+  setInterval(() => {
+    const t = performance.now() / 1000;
+    const loud = speaking ? 0.012 + 0.11 * Math.abs(Math.sin(t * 9.1) * Math.sin(t * 3.7 + 1)) : 0.0022;
+    handlers.level?.({payload:loud});
+  },33);
+</script>

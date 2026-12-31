@@ -1,83 +1,119 @@
-# Dictate
+# <img src="ui/logo/48.png" width="24" height="24" alt="" /> Dictate
 
-A native Windows and macOS tray app for low-latency voice dictation, powered by Gemini Transcribe Live 1.
+Hold Caps Lock, speak, and let go. Your words are typed where your cursor is, in whatever app you're using.
 
-Dictate is a 2.4 MB bring-your-own-key desktop app, a good fit if you already have a Gemini subscription with API credits or a Google AI Studio key. It streams 16 kHz audio over a pre-warmed WebSocket, applies smart formatting and custom vocabulary, adapts to the text around your cursor, and pastes into whatever app has focus without taking focus.
+A tray app for Windows 11 and macOS 13 or later. Your voice goes straight to Google's Gemini with your own API key, and settings, dictionary and history stay on your computer.  
+[Demo](#demo) · [Architecture](#architecture) · [Highlights](#engineering-highlights) · [Quick start](#quick-start) · [Checks](.github/workflows/ci.yml)
 
-[Checks](https://github.com/faqihxdev/dictate/actions/workflows/ci.yml)
+<a id="demo"></a>
 
-![Dictate demo: hold Caps Lock to stream audio, then paste fitted text at the cursor without taking focus.](docs/images/dictate-demo.svg)
+<img alt="Dictate demo. Holding Caps Lock shows a small pill with a level meter. On release, the spoken words paste into the middle of a sentence with matching case and punctuation. A double tap records hands-free into a terminal, and Ctrl + Caps Lock adds the selected name to the dictionary." src="docs/images/demo.webp" />
 
 ## Architecture
 
-A single Rust and Tauri process owns the global keyboard hook, a dedicated `cpal` audio thread, and the dictation state machine. Audio streams in 100 ms chunks of 16 kHz mono PCM over a pre-warmed WebSocket to Gemini Transcribe Live 1. On release, Dictate reads the text around the cursor through Windows UI Automation or macOS Accessibility, adjusts spacing and capitalisation, pastes through the clipboard, and restores what was on the clipboard before. The floating pill runs in a non-activating overlay window, Settings opens on demand, and an optional background thread syncs `dictionary.txt` through a Cloudflare Worker Durable Object.
+One Rust process listens for Caps Lock, records the microphone and streams it to Gemini over a WebSocket. When you let go, it fits the transcript to the text around your cursor and pastes it, but only into the window you let go in. Audio goes only to Gemini, and only the dictionary can sync, through a Worker you deploy yourself.
 
-![Dictate architecture](docs/images/architecture.svg)
+<img alt="Dictate architecture. Caps Lock drives the controller, which updates the pill and Settings. Microphone audio goes through a live session to Gemini over a WebSocket, and the transcript comes back. Dictate applies the dictionary, fits the text to what surrounds the cursor and pastes it into the focused app, or leaves it on the clipboard if focus moved. The dictionary can sync through an optional Cloudflare Worker." src="docs/images/architecture.svg" />
 
-## Highlights
+## Engineering highlights
 
-| Capability | Implementation |
+| Area | Implementation |
 | --- | --- |
-| Push-to-talk and hands-free | Hold Caps Lock to dictate and paste on release, double-tap for hands-free up to 9 m 50 s, press Esc to cancel (two presses after 10 s), and hold Shift + Caps Lock for real caps lock. |
-| Low-latency streaming | Pre-warms the Gemini Live WebSocket after each dictation (45 s TTL), keeps a 300 ms microphone pre-roll, streams 100 ms PCM chunks, and retries once automatically with the buffered audio if a connection drops. |
-| Smart formatting and vocabulary | Runs Gemini Transcribe Live 1 in SMART or VERBATIM mode with up to 1,000 custom vocabulary terms (100 newest sent per session) and local `spoken -> written` replacements. Ctrl + Caps Lock adds the selected word to `dictionary.txt`. |
-| Cursor-aware pasting | Reads text before and after the cursor while Gemini finishes, adding leading spaces, lowercasing mid-sentence continuations while keeping dictionary terms capitalised, and dropping trailing periods when a sentence continues. Terminals receive single-line text and `Ctrl+Shift+V` on Windows. |
-| Non-activating overlay | A floating pill of dark glass, blurred natively by the window system, stays click-through except over the hands-free buttons and never steals window focus (`WS_EX_NOACTIVATE` on Windows, non-activating `NSPanel` on macOS). |
-| Microphone recovery | Survives USB audio `Xrun` stutters, reopens the stream up to 3 times if a device resets mid-dictation, and catches a muted or dead microphone locally instead of waiting for a Gemini timeout. |
-| Cross-machine dictionary sync | Optional Cloudflare Worker (`sync/`) merges `dictionary.txt` across machines using per-line timestamps and tombstones in SQLite Durable Objects. Dictation reads only the local file and never waits on sync. |
-| Typed IPC and checks | Rust IPC structs and enums generate `types/ipc.d.ts`, strict `tsc` checks the plain-JS UI against it, and `pnpm check` runs `oxlint`, TypeScript, `vitest`, `clippy -D warnings`, and `cargo test`. |
+| **Short wait** | After each dictation the [controller](src-tauri/src/controller.rs) opens the next WebSocket, which stays ready for 45 s, and the [microphone](src-tauri/src/audio.rs) stays open for 30 s. A dictation that starts in that time skips both setups and includes the 300 ms before the key press. |
+| **Fitted text** | [fit.rs](src-tauri/src/fit.rs) reads 40 characters before the cursor and 3 after it while Gemini finishes. It adds the missing space, lowercases a continued sentence unless the first word is a name it knows, and drops a full stop that doesn't belong. |
+| **Safe paste** | [paste](src-tauri/src/paste/mod.rs) checks that the window you let go in still has focus. If it doesn't, the text stays on the clipboard. After a paste, the clipboard gets its earlier text or image back. |
+| **No lost speech** | A dropped connection or timeout is [retried once](src-tauri/src/controller.rs) through Gemini's non-live model, because the live one rejects audio sent faster than real time. If that fails too, the recording is saved, and you can retry it from the tray. |
+| **Typed UI boundary** | The Rust types generate [types/ipc.d.ts](types/ipc.d.ts), and strict TypeScript checks the plain JavaScript UI against it. A test fails when the two differ, on Windows and macOS in [CI](.github/workflows/ci.yml). |
 
-### Overlay states
+## Quick start
 
-![Dictate overlay pill states: listening, finishing, pasted, hands-free, dictionary add, and errors.](docs/pill-states.png)
-
-## Performance and cost
-
-![Gemini Transcribe Live 1 compared with Gemini 3.5 Transcribe Live on accuracy, latency, and cost](docs/images/performance.svg)
-
-Accuracy and post-speech latency come from the [Artificial Analysis Streaming STT leaderboard](https://artificialanalysis.ai/speech-to-text/streaming) (December 2026) and the [Gemini Transcribe 1 evaluation report](https://storage.googleapis.com/deepmind-media/gemini/gemini_transcribe_1_model_evaluation.pdf); pricing comes from [Google AI Studio](https://aistudio.google.com/docs/pricing#gemini-transcribe-live-1). Moving from Gemini 3.5 Transcribe Live to Gemini Transcribe Live 1 cuts overall streaming WER from 4.00% to 2.58% (1.68% on short AA-AgentTalk utterances), improves background-speech robustness on SVQ from 14.39% to 11.88%, lowers post-speech finalisation from 395 ms to 330 ms, and drops token rates by 29%.
-
-Paid-tier billing is $2.50 per 1M audio input tokens and $15.00 per 1M text output tokens, or roughly $0.0064 per minute ($0.38 per hour). At 200 minutes of dictation a month, API usage costs about $1.05 to $1.30. Google AI Studio also offers a free tier at 50,000 TPM (Google may use free-tier audio to improve products; paid-tier data is not used). Every dictation logs `release_to_text_ms` and `release_to_paste_ms` to `history.jsonl` in the app's data folder so you can measure real latency on your own hardware.
-
-## Setup
-
-Requires Rust stable, Node.js 22+, and pnpm 11.1.1.
-
-### Windows
+Needs **Windows 11**, **Rust stable**, **Node.js 22+**, **pnpm 11** and a [Gemini API key](https://aistudio.google.com/apikey). For a Mac, see [Install on macOS](#install-on-macos).
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm tauri build
-src-tauri\target\release\bundle\nsis\Dictate_0.1.0_x64-setup.exe /S /NS
+src-tauri\target\release\bundle\nsis\Dictate_0.1.0_x64-setup.exe
 ```
 
-`/S /NS` installs silently without creating a desktop shortcut while keeping the Start Menu entry. Open Settings from the tray icon and paste your Gemini API key, which is stored in Windows Credential Manager.
+Open **Settings** from the tray icon and paste your key. Then hold **Caps Lock** in any text field and talk. Dictate transcribes English.
 
-### macOS
+<a id="install-on-macos"></a>
+
+<details>
+<summary><strong>Install on macOS</strong>: build, permissions and signing</summary>
 
 ```zsh
-python3 scripts/mac_signing_pass.py | scripts/build-mac.sh
+pnpm install --frozen-lockfile
+pnpm tauri build --bundles app
+cp -R src-tauri/target/release/bundle/macos/Dictate.app /Applications/
 ```
 
-`scripts/build-mac.sh` builds the `.app` bundle, signs it with a local self-signed identity so macOS keeps Microphone and Accessibility permissions across rebuilds, installs it to `/Applications/Dictate.app`, and launches it. Grant Microphone and Accessibility permissions when prompted, then add your Gemini API key in Settings from the menu bar icon.
+Open Dictate, allow **Microphone** and **Accessibility** when macOS asks, and paste your key in **Settings** from the menu bar icon.
 
-### Shortcuts
+macOS asks for both permissions again after every rebuild unless the app keeps the same signature. [scripts/build-mac.sh](scripts/build-mac.sh) builds, signs, installs and starts Dictate with a self-signed code signing certificate named `Dictate Local Signing`. Create it once in a keychain at `~/Library/Keychains/dictate-signing.keychain-db`, then pipe that keychain's password into the script.
+
+</details>
+
+<details>
+<summary><strong>Shortcuts</strong>: talk, hands-free, cancel and dictionary</summary>
 
 | Keys | Action |
 | --- | --- |
-| Hold Caps Lock | Talk, release to paste |
-| Double-tap Caps Lock | Hands-free mode, tap again (or click Stop) to paste |
-| Esc | Cancel (press twice after 10 s of hands-free audio) |
+| Hold Caps Lock | Talk, then let go to paste |
+| Double-tap Caps Lock | Talk hands-free, then tap again or click Stop to paste |
+| Esc | Cancel. After 10 s of hands-free, press it twice. |
 | Ctrl + Caps Lock | Add the selected word or phrase to the dictionary |
-| Shift + Caps Lock | Real caps lock |
+| Shift + Caps Lock | The normal Caps Lock |
 
-### Dictionary and optional sync
+<img alt="The pill in six states: listening, finishing, pasted, hands-free with a timer and stop button, a word added to the dictionary, and an error." src="docs/images/pill-states.webp" />
 
-- `dictionary.txt` lives in `%APPDATA%\Dictate` on Windows and `~/Library/Application Support/Dictate` on macOS. Add one term per line for Gemini custom vocabulary, or write `spoken -> written` for post-transcription replacements.
-- To sync `dictionary.txt` across machines, deploy `sync/` to Cloudflare Workers, set the `TOKEN_HASH` secret (SHA-256 hex digest of your bearer token), and import the sync URL and token on each machine with `dictate --import-sync <json-file>`.
-- `dictate --import-key <file>` stores a Gemini API key from the command line, `dictate --selftest <key-file> <16k-mono-pcm>` tests the live transcription pipeline directly, and `dictate --read-around <out-file>` inspects what Dictate can read around the cursor in a focused app after 3 seconds.
+</details>
 
-## Development
+<details>
+<summary><strong>Dictionary and sync</strong>: names, replacements and a second computer</summary>
+
+`dictionary.txt` is in `%APPDATA%\Dictate` on Windows and `~/Library/Application Support/Dictate` on macOS. Each line is one of these:
+
+- A word or phrase, such as `TypeScript`. Gemini gets the 100 newest ones, so it spells them right.
+- A replacement, such as `btw -> by the way`, which Dictate applies to the transcript.
+
+To share the file between computers, deploy the Cloudflare Worker in [sync/](sync/). It merges the files line by line and keeps the newest change to each line. Dictation reads the local file and never waits for it.
+
+1. Put your own domain in `routes` in [sync/wrangler.jsonc](sync/wrangler.jsonc).
+2. Run `pnpm --dir sync install --frozen-lockfile`, then `pnpm --dir sync run deploy`.
+3. Choose a random token of at least 32 characters, and store its SHA-256 hex as the Worker secret `TOKEN_HASH`.
+4. On each computer, run `dictate --import-sync <file>` with a JSON file that holds the `url` and `token`, then delete the file.
+
+</details>
+
+<details>
+<summary><strong>Limits and privacy</strong>: what is sent, stored and not supported</summary>
+
+- **Sent.** Your audio and up to 100 dictionary words go to Google. On the free tier, Google may use them to improve its products. The text around your cursor never leaves your computer.
+- **Stored.** Every transcript is added to `history.jsonl`, and up to 10 failed recordings are kept until you retry or discard them. The API key is in Windows Credential Manager, or on macOS in a file that only your account can read.
+- **Apps that hide their text.** If an app doesn't share its text through UI Automation or Accessibility, the transcript is pasted as Gemini wrote it.
+- **Terminals.** They get the text on a single line, which you can turn off in Settings, and Ctrl + Shift + V on Windows.
+- **Administrator apps.** Windows blocks simulated keys there, so the text goes to the clipboard.
+- **Long recordings.** Hands-free stops and pastes at 9 minutes 50 seconds, because Gemini ends live sessions at 10 minutes.
+- **Caps Lock on macOS.** Dictate maps the key to F18 while it runs and restores it when it quits.
+
+</details>
+
+<details>
+<summary><strong>Model and cost</strong>: about $0.38 per hour of speech</summary>
+
+Dictate uses Gemini Transcribe Live 1. The chart compares it with Gemini 3.5 Transcribe Live.
+
+<img alt="Gemini Transcribe Live 1 compared with Gemini 3.5 Transcribe Live. Streaming word error rate falls from 4.00% to 2.58%, latency after speech from 395 to 330 ms, and cost per 1,000 minutes from $9.00 to $6.40." src="docs/images/performance.svg" />
+
+Accuracy and latency are from the [Artificial Analysis streaming leaderboard](https://artificialanalysis.ai/speech-to-text/streaming) in December 2026 and Google's [evaluation report](https://storage.googleapis.com/deepmind-media/gemini/gemini_transcribe_1_model_evaluation.pdf). The [paid tier](https://aistudio.google.com/docs/pricing#gemini-transcribe-live-1) costs $2.50 per million audio input tokens and $15.00 per million text output tokens, or about $0.0064 per minute. The free tier allows 50,000 tokens per minute.
+
+The latency in the chart is the model's own. For the full wait on your computer, read `release_to_paste_ms` in `history.jsonl`.
+
+</details>
+
+<details>
+<summary><strong>Development</strong>: checks, generated types and test commands</summary>
 
 ```powershell
 git config core.hooksPath .githooks
@@ -86,17 +122,24 @@ pnpm --dir sync install --frozen-lockfile
 pnpm check
 ```
 
-`pnpm check` runs `oxlint` (including `import/no-cycle`), strict `tsc --noEmit` on `ui/`, `pnpm --dir sync check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` (including `ipc_types_match_committed`). After changing a Rust IPC struct or enum, regenerate `types/ipc.d.ts`:
+`pnpm check` runs oxlint, TypeScript, the sync Worker's tests, Clippy and the Rust tests. The commit hook runs it too. After you change a Rust type that the UI uses, generate `types/ipc.d.ts` again:
 
 ```powershell
 $env:DICTATE_UPDATE_IPC_TYPES = "1"
 cargo test --manifest-path src-tauri/Cargo.toml ipc_types_match_committed
 ```
 
-CI runs `pnpm check` on both `windows-latest` and `macos-latest`. Keep personal data (`data/`, recordings, API keys, sync tokens) out of Git.
+| Command | What it does |
+| --- | --- |
+| `dictate --import-key <file>` | Saves a Gemini API key from a file |
+| `dictate --selftest <key-file> <audio.pcm>` | Transcribes a recording (16 kHz mono PCM) without the keyboard |
+| `dictate --read-around <out-file>` | Waits 3 s, then writes the text it can read around the cursor in the focused app |
+| `node docs/images/demo.mjs` | Records the demo above from the real pill page |
 
-## Scope
+[AGENTS.md](AGENTS.md) covers running a test copy beside an installed one, and [DESIGN.md](DESIGN.md) records the UI decisions.
 
-Dictate targets Windows 11 and macOS 13+; Linux is not implemented. On macOS, Caps Lock only reports lock-toggle state, so Dictate remaps Caps Lock to F18 through `hidutil` while running and restores it on exit.
+</details>
 
-Audio streams to Google's Gemini Live API; dictionary files, settings, and local history stay on your machine unless you deploy the optional `sync/` Worker. Apps that do not expose text through UI Automation or Accessibility receive the transcript without cursor fitting. Elevated Windows apps and windows that lose focus before transcription finishes receive the transcript on the clipboard instead of simulated paste keys. Hands-free recordings stop and paste automatically at 9 minutes 50 seconds to stay under Gemini Live's 10-minute session cap.
+## License
+
+[MIT](LICENSE)

@@ -1,87 +1,100 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="dictate-arch-title dictate-arch-desc">
-  <title id="dictate-arch-title">Dictate architecture</title>
-  <desc id="dictate-arch-desc">Global keyboard hooks and a 16 kHz cpal audio capture thread feed the Rust Tauri controller. The controller streams raw PCM over a pre-warmed WebSocket to Gemini Transcribe Live 1, reads text around the cursor via Win32 UIA or macOS Accessibility to fit casing and spacing, pastes through the clipboard without taking focus, drives a non-activating overlay pill and on-demand Settings window over typed Tauri IPC, and syncs dictionary.txt in the background with a Cloudflare Worker Durable Object.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" role="img" aria-labelledby="title desc">
+  <title id="title">Dictate architecture</title>
+  <desc id="desc">Caps Lock starts and finishes a dictation in the Rust controller, which updates the pill and Settings over typed IPC. Microphone audio goes to a live session as 16 kHz PCM and on to Gemini over a pre-warmed WebSocket. The transcript comes back, dictionary replacements apply, and Dictate fits it to the text read around the cursor before pasting it into the focused app. If focus moved, the text stays on the clipboard. dictionary.txt also gives Gemini its 100 newest terms and can sync through an optional Cloudflare Worker. Only Gemini and that Worker are outside this computer.</desc>
   <defs>
-    <marker id="d-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#aaa" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
     <style>
-      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-      .node { fill: #171717; stroke: #3b3b3b; stroke-width: 1.5; }
-      .accent { fill: #202020; stroke: #626262; stroke-width: 1.5; }
-      .name { fill: #ededed; font-size: 20px; font-weight: 600; }
-      .detail { fill: #c0c0c0; font-size: 15px; }
-      .caption { fill: #9b9b9b; font-size: 13.5px; }
-      .edge { fill: none; stroke: #aaa; stroke-width: 2; marker-end: url(#d-arrow); stroke-linejoin: round; }
-      .both { marker-start: url(#d-arrow); }
+      text { font: 14px Inter, 'Segoe UI', -apple-system, system-ui, sans-serif; fill: #a9a9a9 }
+      .head { font-size: 22px; font-weight: 600; fill: #fafafa }
+      .name { font-size: 19px; font-weight: 600; fill: #fafafa }
+      .code { font: 13px ui-monospace, 'Cascadia Mono', Consolas, monospace; fill: #a9a9a9 }
+      .edge { font: 13px ui-monospace, 'Cascadia Mono', Consolas, monospace; fill: #949494; text-anchor: middle }
+      .edge.side { text-anchor: start }
+      .zone { font-size: 13px; fill: #8a8a8a }
+      .node { fill: #1a1a1a; stroke: #3a3a3a; stroke-width: 1.5 }
+      .gate { fill: #1a1a1a; stroke: #e5e5e5; stroke-width: 1.5; stroke-dasharray: 6 5 }
+      .line { fill: none; stroke: #7d7d7d; stroke-width: 1.8; stroke-linejoin: round; marker-end: url(#tip) }
+      .both { marker-start: url(#tip) }
+      .words { stroke: #fafafa; stroke-width: 2.2; marker-end: url(#bright) }
+      .words.both { marker-start: url(#bright) }
     </style>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M2 1 9 5 2 9" stroke="#7d7d7d" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+    </marker>
+    <marker id="bright" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M2 1 9 5 2 9" stroke="#fafafa" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+    </marker>
   </defs>
+  <rect width="1280" height="600" rx="16" fill="#101010"/>
+  <text x="32" y="52" class="head">Dictate architecture</text>
 
-  <rect width="1280" height="640" rx="16" fill="#0c0c0c"/>
-  <text x="40" y="42" fill="#ededed" font-size="18" font-weight="600">Dictate architecture</text>
+  <!-- Boundary between this computer and the internet -->
+  <path d="M1040 72V520" stroke="#4a4a4a" stroke-width="1.5" stroke-dasharray="4 6"/>
+  <text x="1028" y="84" class="zone" text-anchor="end">this computer</text>
+  <text x="1052" y="84" class="zone">internet</text>
 
   <!-- Edges -->
-  <path class="edge" d="M 300 155 H 372 V 255 H 440"/>
-  <path class="edge" d="M 300 330 H 440"/>
-  <path class="edge both" d="M 300 515 H 440"/>
-  <path class="edge both" d="M 600 415 V 465"/>
-  <path class="edge both" d="M 760 255 H 812 V 145 H 900"/>
-  <path class="edge both" d="M 760 325 H 900"/>
-  <path class="edge both" d="M 760 385 H 812 V 505 H 900"/>
+  <path class="line" d="M272 136H382"/>
+  <text x="327" y="127" class="edge">key events</text>
+  <path class="line both" d="M666 136H766"/>
+  <text x="716" y="127" class="edge">typed IPC</text>
+  <path class="line" d="M524 176V258"/>
+  <text x="536" y="222" class="edge side">start, finish</text>
+  <path class="line words" d="M272 300H382"/>
+  <text x="327" y="291" class="edge">16 kHz PCM</text>
+  <path class="line words both" d="M666 286H1074"/>
+  <text x="853" y="277" class="edge">WebSocket: audio out, transcript back</text>
+  <path class="line" d="M888 424V318H666"/>
+  <text x="777" y="342" class="edge">100 newest terms</text>
+  <path class="line words" d="M524 340V422"/>
+  <text x="536" y="386" class="edge side">transcript</text>
+  <path class="line" d="M272 446H382"/>
+  <text x="327" y="437" class="edge">text around</text>
+  <path class="line words" d="M384 482H274"/>
+  <text x="327" y="502" class="edge">paste</text>
+  <path class="line" d="M768 464H666"/>
+  <text x="716" y="455" class="edge">replace</text>
+  <path class="line both" d="M1010 464H1074"/>
 
-  <!-- Edge captions -->
-  <text class="caption" x="312" y="143">Key events</text>
-  <text class="caption" x="312" y="317">16 kHz PCM</text>
-  <text class="caption" x="312" y="502">File watch</text>
-  <text class="caption" x="614" y="445">Vocab &amp; state</text>
-  <text class="caption" x="818" y="133">WSS stream</text>
-  <text class="caption" x="774" y="312">Around + paste</text>
-  <text class="caption" x="818" y="493">Typed IPC</text>
+  <!-- What you use -->
+  <rect class="node" x="32" y="96" width="240" height="80" rx="12"/>
+  <text x="52" y="128" class="name">Caps Lock</text>
+  <text x="52" y="152">hold, double-tap, with Ctrl</text>
+  <rect class="node" x="32" y="260" width="240" height="80" rx="12"/>
+  <text x="52" y="292" class="name">Microphone</text>
+  <text x="52" y="316">stays open for 30 s after use</text>
+  <rect class="node" x="32" y="424" width="240" height="80" rx="12"/>
+  <text x="52" y="456" class="name">Focused app</text>
+  <text x="52" y="480">keeps focus throughout</text>
 
-  <!-- Left column -->
-  <rect class="node" x="40" y="95" width="260" height="120" rx="10"/>
-  <text class="name" x="60" y="131">Global hotkey</text>
-  <text class="detail" x="60" y="160">Win32 hook · macOS CGEventTap</text>
-  <text class="caption" x="60" y="188">Hold, double-tap, Esc, Ctrl+Caps</text>
+  <!-- The Rust process -->
+  <rect class="node" x="384" y="96" width="280" height="80" rx="12"/>
+  <text x="404" y="128" class="name">Controller</text>
+  <text x="404" y="152" class="code">controller.rs · Tauri 2</text>
+  <rect class="node" x="384" y="260" width="280" height="80" rx="12"/>
+  <text x="404" y="292" class="name">Live session</text>
+  <text x="404" y="316" class="code">stt.rs · warm for 45 s</text>
+  <rect class="gate" x="384" y="424" width="280" height="80" rx="12"/>
+  <text x="404" y="456" class="name">Fit and paste</text>
+  <text x="404" y="480" class="code">fit.rs · paste/</text>
 
-  <rect class="node" x="40" y="270" width="260" height="120" rx="10"/>
-  <text class="name" x="60" y="306">Audio capture</text>
-  <text class="detail" x="60" y="335">cpal thread · 16 kHz mono</text>
-  <text class="caption" x="60" y="363">300 ms pre-roll · Xrun recovery</text>
+  <rect class="node" x="768" y="96" width="240" height="80" rx="12"/>
+  <text x="788" y="128" class="name">Pill and Settings</text>
+  <text x="788" y="152">the pill never takes focus</text>
+  <rect class="node" x="768" y="424" width="240" height="80" rx="12"/>
+  <text x="788" y="456" class="name">Dictionary</text>
+  <text x="788" y="480" class="code">dictionary.txt</text>
 
-  <rect class="node" x="40" y="455" width="260" height="120" rx="10"/>
-  <text class="name" x="60" y="491">Local store</text>
-  <text class="detail" x="60" y="520">dictionary.txt · settings.json</text>
-  <text class="caption" x="60" y="548">CredMan (Win) · 0600 file (Mac)</text>
+  <!-- Outside this computer -->
+  <rect class="node" x="1076" y="260" width="172" height="80" rx="12"/>
+  <text x="1096" y="292" class="name">Gemini</text>
+  <text x="1096" y="316">your own API key</text>
+  <rect class="node" x="1076" y="424" width="172" height="80" rx="12"/>
+  <text x="1096" y="456" class="name">Sync Worker</text>
+  <text x="1096" y="480">optional, yours</text>
 
-  <!-- Center controller -->
-  <rect class="accent" x="440" y="210" width="320" height="205" rx="10"/>
-  <text class="name" x="462" y="248">Dictate controller</text>
-  <text class="detail" x="462" y="279">Rust + Tauri · async state machine</text>
-  <text class="caption" x="462" y="311">Pre-warmed session (45 s TTL)</text>
-  <text class="caption" x="462" y="336">Silence guard · 1× auto-retry</text>
-  <text class="caption" x="462" y="361">history.jsonl · errors.jsonl</text>
-  <text class="caption" x="462" y="386">Single-source types/ipc.d.ts</text>
-
-  <!-- Bottom center sync -->
-  <rect class="node" x="440" y="465" width="320" height="110" rx="10"/>
-  <text class="name" x="462" y="501">Dictionary sync</text>
-  <text class="detail" x="462" y="530">Background thread ↔ Cloudflare Worker</text>
-  <text class="caption" x="462" y="556">Durable Object · last-writer-wins merge</text>
-
-  <!-- Right column -->
-  <rect class="accent" x="900" y="85" width="340" height="120" rx="10"/>
-  <text class="name" x="920" y="121">Gemini Transcribe Live 1</text>
-  <text class="detail" x="920" y="150">v1beta BidiGenerateContent</text>
-  <text class="caption" x="920" y="178">SMART / VERBATIM · 1,000-term vocab</text>
-
-  <rect class="node" x="900" y="265" width="340" height="120" rx="10"/>
-  <text class="name" x="920" y="301">Cursor fit &amp; paste</text>
-  <text class="detail" x="920" y="330">Win32 UIA / macOS AX · fit.rs</text>
-  <text class="caption" x="920" y="358">Clipboard paste &amp; restore · keeps focus</text>
-
-  <rect class="node" x="900" y="445" width="340" height="120" rx="10"/>
-  <text class="name" x="920" y="481">Non-activating UI</text>
-  <text class="detail" x="920" y="510">Pill (WS_EX_NOACTIVATE / NSPanel)</text>
-  <text class="caption" x="920" y="538">On-demand Settings · click-through</text>
+  <!-- Legend -->
+  <path d="M32 560H64" stroke="#fafafa" stroke-width="2.2"/>
+  <text x="74" y="565">what you say</text>
+  <rect x="196" y="551" width="32" height="18" rx="5" fill="none" stroke="#e5e5e5" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text x="238" y="565">pastes only into the window you let go in, otherwise the text stays on the clipboard</text>
 </svg>
